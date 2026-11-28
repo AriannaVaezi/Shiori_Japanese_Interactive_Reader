@@ -35,9 +35,17 @@ const selectGeminiModel = document.getElementById("select-gemini-model");
 
 const btnTest = document.getElementById("btn-test-llm");
 const testResult = document.getElementById("llm-test-result");
+const inputSyncSavePath = document.getElementById("input-sync-save-path");
+const chkSyncIncludeOcr = document.getElementById("chk-sync-include-ocr");
+const btnSyncExport = document.getElementById("btn-sync-export");
+const btnSyncImport = document.getElementById("btn-sync-import");
+const inputSyncFile = document.getElementById("input-sync-file");
+const btnSyncNow = document.getElementById("btn-sync-now");
+const syncStatusHint = document.getElementById("sync-status-hint");
 
 let clearGeminiFlag = false;
 let clearLlamaKeyFlag = false;
+let onDataSyncedCb = null;
 
 function getSelectedProvider() {
   const checked = form.querySelector('input[name="llm_provider"]:checked');
@@ -168,6 +176,27 @@ export async function openSettingsModal() {
   populateSelect(selectLlamaModel, [], null, s.llamacpp_model || "", "Auto / server default");
   populateSelect(selectOllamaModel, [], null, s.ollama_model || "", "Auto-detect best local model");
 
+  if (inputSyncSavePath) inputSyncSavePath.value = s.sync_save_path || "";
+  if (chkSyncIncludeOcr) chkSyncIncludeOcr.checked = s.sync_include_ocr === "true";
+  if (syncStatusHint) {
+    syncStatusHint.className = "field-hint";
+    syncStatusHint.textContent = "Loading sync status…";
+    api
+      .getSyncStatus()
+      .then((st) => {
+        const c = st.counts || {};
+        const fileNote = st.sync_save_path
+          ? st.sync_file_exists
+            ? `Shared file connected (${st.sync_save_path})`
+            : `Will create ${st.sync_save_path} on sync`
+          : "Use Export/Import anytime, or set a shared shiori_save.json path";
+        syncStatusHint.textContent = `${fileNote} · ${c.books || 0} books, ${c.notes || 0} notes, ${c.grammar_threads || 0} Q&A, ${c.dict_cache || 0} cached words.`;
+      })
+      .catch(() => {
+        syncStatusHint.textContent = "Export or import your portable save file across devices.";
+      });
+  }
+
   modal.hidden = false;
   if (s.llm_provider === "ollama") {
     await refreshOllamaModels(inputOllamaUrl.value, s.ollama_model || "");
@@ -180,7 +209,8 @@ export function closeSettingsModal() {
   modal.hidden = true;
 }
 
-export function initSettings({ onSettingsSaved = null } = {}) {
+export function initSettings({ onSettingsSaved = null, onDataSynced = null } = {}) {
+  onDataSyncedCb = onDataSynced;
   form.querySelectorAll('input[name="llm_provider"]').forEach((radio) => {
     radio.addEventListener("change", () => {
       const p = getSelectedProvider();
@@ -254,6 +284,77 @@ export function initSettings({ onSettingsSaved = null } = {}) {
     }
   });
 
+  btnSyncExport?.addEventListener("click", () => {
+    const includeOcr = chkSyncIncludeOcr?.checked ? "true" : "false";
+    const a = document.createElement("a");
+    a.href = `/api/sync/export?include_ocr=${includeOcr}`;
+    a.download = "shiori_save.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    if (syncStatusHint) {
+      syncStatusHint.className = "field-hint";
+      syncStatusHint.textContent = "Downloaded portable save file (shiori_save.json).";
+    }
+  });
+
+  btnSyncImport?.addEventListener("click", () => {
+    inputSyncFile?.click();
+  });
+
+  inputSyncFile?.addEventListener("change", async () => {
+    const file = inputSyncFile.files?.[0];
+    inputSyncFile.value = "";
+    if (!file) return;
+    if (syncStatusHint) {
+      syncStatusHint.className = "field-hint";
+      syncStatusHint.textContent = "Merging save file…";
+    }
+    try {
+      const parsed = JSON.parse(await file.text());
+      const res = await api.importSave(parsed, true);
+      const s = res.imported || {};
+      if (syncStatusHint) {
+        syncStatusHint.textContent = `Merged ${s.books_matched || 0} book(s), +${s.notes_added || 0} notes (${s.notes_updated || 0} updated), ${s.progress_updated || 0} progress, ${s.grammar_merged || 0} Q&A.`;
+      }
+      if (onDataSyncedCb) await onDataSyncedCb();
+    } catch (err) {
+      if (syncStatusHint) {
+        syncStatusHint.className = "test-result err";
+        syncStatusHint.textContent = `Import failed: ${err.message}`;
+      }
+    }
+  });
+
+  btnSyncNow?.addEventListener("click", async () => {
+    btnSyncNow.disabled = true;
+    if (syncStatusHint) {
+      syncStatusHint.className = "field-hint";
+      syncStatusHint.textContent = "Syncing shared save file…";
+    }
+    try {
+      const res = await api.syncNow({
+        path: inputSyncSavePath?.value.trim() || null,
+        include_ocr: Boolean(chkSyncIncludeOcr?.checked),
+        apply_preferences: true,
+      });
+      const imp = res.imported;
+      if (syncStatusHint) {
+        syncStatusHint.textContent = imp
+          ? `Synced ${res.path}: ${imp.books_matched || 0} books matched, +${imp.notes_added || 0} notes merged.`
+          : `Saved portable snapshot to ${res.path}.`;
+      }
+      if (onDataSyncedCb) await onDataSyncedCb();
+    } catch (err) {
+      if (syncStatusHint) {
+        syncStatusHint.className = "test-result err";
+        syncStatusHint.textContent = `Sync failed: ${err.message}`;
+      }
+    } finally {
+      btnSyncNow.disabled = false;
+    }
+  });
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     btnSave.disabled = true;
@@ -272,6 +373,8 @@ export function initSettings({ onSettingsSaved = null } = {}) {
         ollama_model: selectOllamaModel.value,
         gemini_model: selectGeminiModel.value,
         clear_gemini_key: clearGeminiFlag,
+        sync_save_path: inputSyncSavePath?.value.trim() || "",
+        sync_include_ocr: chkSyncIncludeOcr?.checked ? "true" : "false",
       };
       if (inputLlamaKey.value.trim()) {
         payload.llamacpp_api_key = inputLlamaKey.value.trim();

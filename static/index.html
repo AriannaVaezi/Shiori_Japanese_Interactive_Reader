@@ -427,6 +427,24 @@
           <span id="llm-test-result" class="test-result"></span>
         </div>
 
+        <div class="provider-panel">
+          <div class="field-group">
+            <label class="field-label" for="input-sync-save-path">Save File &amp; Cross-Device Sync</label>
+            <input id="input-sync-save-path" type="text" placeholder="Optional path to shared shiori_save.json (Syncthing / OneDrive / phone folder)" />
+            <label class="checkbox-row">
+              <input id="chk-sync-include-ocr" type="checkbox" />
+              <span>Include Manga OCR cache in save file (reuse PC-scanned speech bubbles on Android)</span>
+            </label>
+          </div>
+          <div class="sync-actions-row">
+            <button id="btn-sync-export" class="btn btn-secondary" type="button">⬇ Export Save</button>
+            <button id="btn-sync-import" class="btn btn-secondary" type="button">⬆ Import / Merge Save</button>
+            <input id="input-sync-file" type="file" accept=".json,application/json" hidden />
+            <button id="btn-sync-now" class="btn btn-secondary" type="button">↻ Sync File Now</button>
+          </div>
+          <p id="sync-status-hint" class="field-hint"></p>
+        </div>
+
         <div class="modal-footer">
           <button id="btn-cancel-settings" class="btn btn-ghost" type="button">Cancel</button>
           <button id="btn-save-settings" class="btn btn-primary" type="submit">Save Settings</button>

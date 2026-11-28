@@ -141,7 +141,22 @@ async function bootstrap() {
   }
 
   applyVisualSettings();
-  initSettings({ onSettingsSaved: () => refreshLLMStatus() });
+  initSettings({
+    onSettingsSaved: () => refreshLLMStatus(),
+    onDataSynced: async () => {
+      try {
+        const latest = await api.getSettings();
+        state.settings = { ...state.settings, ...latest };
+        applyVisualSettings();
+      } catch {
+        // ignore transient settings reload
+      }
+      await loadLibrary();
+      refreshTroubleBadge();
+      refreshNotesBadge();
+      refreshActiveHighlights();
+    },
+  });
   initGrammar();
   initTimer({
     onStartTimedQuiz: (triggerType) => launchQuiz(triggerType),

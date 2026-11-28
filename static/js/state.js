@@ -24,6 +24,8 @@ export const state = {
     manga_ocr_overlay: "hover",
     hide_annotations: "false",
     novel_view_mode: "chapter",
+    sync_save_path: "",
+    sync_include_ocr: "false",
   },
   books: [],
   currentBook: null,

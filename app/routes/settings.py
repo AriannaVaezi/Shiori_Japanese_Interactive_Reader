@@ -46,6 +46,8 @@ class SettingsUpdateRequest(BaseModel):
     manga_ocr_overlay: str | None = None
     hide_annotations: str | None = None
     novel_view_mode: str | None = None
+    sync_save_path: str | None = None
+    sync_include_ocr: str | None = None
 
 
 class LLMTestRequest(BaseModel):

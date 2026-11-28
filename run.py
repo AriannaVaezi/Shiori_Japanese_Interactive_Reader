@@ -10,11 +10,11 @@ import sys
 
 import uvicorn
 
-from app import db, llamacpp_manager
+from app import config, db, llamacpp_manager
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse CLI binding options (`--lan`, `--host`, `--port`)."""
+    """Parse CLI binding and storage options (`--lan`, `--host`, `--port`, `--data-dir`, etc.)."""
     parser = argparse.ArgumentParser(description="Shiori Interactive Japanese Reader")
     parser.add_argument(
         "--lan",
@@ -31,6 +31,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=int,
         default=8000,
         help="Bind TCP port (default: 8000).",
+    )
+    parser.add_argument(
+        "--data-dir",
+        default=None,
+        help="Override the data directory (app.db & jamdict.db).",
+    )
+    parser.add_argument(
+        "--books-dir",
+        default=None,
+        help="Override the novel EPUB library folder.",
+    )
+    parser.add_argument(
+        "--manga-dir",
+        default=None,
+        help="Override the manga EPUB/CBZ library folder.",
+    )
+    parser.add_argument(
+        "--save-file",
+        default=None,
+        help="Optional portable shiori_save.json file to auto-sync on startup and exit.",
     )
     args = parser.parse_args(argv)
     if args.lan:
@@ -128,6 +148,20 @@ def format_startup_banner(host: str, port: int, lan_ips: list[str] | None = None
 
 def main() -> None:
     args = parse_args(sys.argv[1:])
+    if args.data_dir:
+        os.environ["SHIORI_DATA_DIR"] = args.data_dir
+    if args.books_dir:
+        os.environ["SHIORI_BOOKS_DIR"] = args.books_dir
+    if args.manga_dir:
+        os.environ["SHIORI_MANGA_DIR"] = args.manga_dir
+    if args.save_file:
+        os.environ["SHIORI_SAVE_FILE"] = args.save_file
+    config.configure_paths(
+        data_dir=args.data_dir,
+        books_dir=args.books_dir,
+        manga_dir=args.manga_dir,
+        save_file=args.save_file,
+    )
     db.init_db()
     atexit.register(llamacpp_manager.stop_managed_server)
 

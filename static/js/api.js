@@ -178,4 +178,19 @@ export const api = {
   deleteNote(noteId) {
     return request(`/api/notes/${noteId}`, { method: "DELETE" });
   },
+  getSyncStatus() {
+    return request("/api/sync/status");
+  },
+  importSave(payload, applyPreferences = true) {
+    return request("/api/sync/import", {
+      method: "POST",
+      body: JSON.stringify({ payload, apply_preferences: Boolean(applyPreferences) }),
+    });
+  },
+  syncNow(body = {}) {
+    return request("/api/sync/sync-now", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
 };

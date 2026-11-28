@@ -44,25 +44,53 @@ def scan_manga_folder(manga_dir: Path | None = None) -> list[dict[str, Any]]:
     for pattern in _MANGA_EXTENSIONS:
         archive_files.extend(p for p in target_dir.rglob(pattern) if p.is_file())
     archive_files.sort(key=lambda p: str(p.relative_to(target_dir)).lower())
-
-    resolved_paths = {str(p.resolve()) for p in archive_files}
+    scanned = [
+        (p, str(p.resolve()), compute_file_hash(p))
+        for p in archive_files
+    ]
 
     with db.get_conn() as conn:
         existing_rows = conn.execute(
             "SELECT id, file_path, file_hash, toc_json FROM books WHERE media_type = 'manga'"
         ).fetchall()
-        existing_by_path = {row["file_path"]: row for row in existing_rows}
+        existing_by_path = {row["file_path"]: dict(row) for row in existing_rows}
+        matched_paths: set[str] = set()
+        kept_ids: set[int] = set()
 
-        for file_path, row in existing_by_path.items():
-            if file_path not in resolved_paths:
+        for _, resolved, _ in scanned:
+            if resolved in existing_by_path:
+                matched_paths.add(resolved)
+                kept_ids.add(int(existing_by_path[resolved]["id"]))
+
+        # Re-link manga archives moved across folders/devices using file_hash
+        unmatched_by_hash: dict[str, list[dict[str, Any]]] = {}
+        for row in existing_rows:
+            if int(row["id"]) not in kept_ids:
+                unmatched_by_hash.setdefault(row["file_hash"], []).append(dict(row))
+
+        for _, resolved, file_hash in scanned:
+            if resolved in matched_paths:
+                continue
+            candidates = unmatched_by_hash.get(file_hash)
+            if candidates:
+                relocated = candidates.pop(0)
+                conn.execute(
+                    "UPDATE books SET file_path = ? WHERE id = ?",
+                    (resolved, int(relocated["id"])),
+                )
+                relocated["file_path"] = resolved
+                existing_by_path[resolved] = relocated
+                matched_paths.add(resolved)
+                kept_ids.add(int(relocated["id"]))
+
+        for row in existing_rows:
+            if int(row["id"]) not in kept_ids:
                 conn.execute(
                     "DELETE FROM books WHERE id = ? AND media_type = 'manga'",
                     (row["id"],),
                 )
 
-    for archive_path in archive_files:
-        resolved = str(archive_path.resolve())
-        file_hash = compute_file_hash(archive_path)
+    for archive_path, resolved, file_hash in scanned:
         existing = existing_by_path.get(resolved)
         if existing and existing["file_hash"] == file_hash:
             if existing["toc_json"] is None:

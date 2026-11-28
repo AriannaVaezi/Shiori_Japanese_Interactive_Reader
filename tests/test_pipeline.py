@@ -2830,6 +2830,239 @@ def test_novel_full_book_view_and_fullscreen_mode(temp_env):
         assert "resolvedChapterIndex" in grammar_js
 
 
+def test_phase2_portable_save_merge_cross_os_hash_and_configurable_paths(temp_env, tmp_path):
+    import importlib
+
+    run_mod = importlib.import_module("run")
+    cli_args = run_mod.parse_args(
+        [
+            "--data-dir",
+            str(tmp_path / "custom_data"),
+            "--books-dir",
+            str(tmp_path / "custom_books"),
+            "--manga-dir",
+            str(tmp_path / "custom_manga"),
+            "--save-file",
+            str(tmp_path / "sync" / "shiori_save.json"),
+        ]
+    )
+    assert cli_args.data_dir.endswith("custom_data")
+    assert cli_args.save_file.endswith("shiori_save.json")
+
+    novel_src = config.BOOKS_DIR / "novel_pc.epub"
+    manga_src = config.MANGA_DIR / "manga_pc.epub"
+    _build_sample_epub(novel_src, title="携帯小説")
+    _create_synthetic_manga_epub(manga_src, title="携帯漫画")
+
+    # Device A (Windows PC): scan, build state, move files to new paths -> hash re-links cleanly
+    with TestClient(app) as client_a:
+        client_a.post("/api/books/scan")
+        client_a.post("/api/manga/scan")
+        books_a = client_a.get("/api/books").json()["books"]
+        novel_a = next(b for b in books_a if b["title"] == "携帯小説")
+        manga_a = next(b for b in books_a if b["media_type"] == "manga")
+
+        client_a.put(
+            f"/api/books/{novel_a['id']}/progress",
+            json={"chapter_index": 1, "scroll_ratio": 0.42, "reading_seconds_delta": 120},
+        )
+        client_a.post(
+            "/api/notes",
+            json={
+                "book_id": novel_a["id"],
+                "chapter_index": 1,
+                "sent_id": "c1_s0",
+                "quote_text": "今日はいい天気だね！",
+                "note_text": "Warm greeting",
+                "category": "quote",
+                "color": "pink",
+            },
+        )
+        client_a.put(
+            "/api/settings",
+            json={
+                "theme": "dark",
+                "novel_view_mode": "full",
+                "gemini_api_key": "SECRET-DO-NOT-EXPORT",
+                "llamacpp_model_path": "C:/secret/local.gguf",
+            },
+        )
+
+        # Inject a cached manga OCR page, grammar thread, trouble item, dict cache & quiz
+        with db.get_conn() as conn:
+            conn.execute(
+                """
+                UPDATE manga_pages SET ocr_json = ?, ocr_updated_at = ?
+                WHERE book_id = ? AND page_index = 0
+                """,
+                (
+                    json.dumps({"ocr_available": True, "blocks": [{"block_id": "p0_b0", "text": "テスト"}]}, ensure_ascii=False),
+                    "2026-11-28T10:00:00+00:00",
+                    manga_a["id"],
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO grammar_threads
+                    (book_id, chapter_index, sent_id, target_text, sentence_text, context_text, messages_json, updated_at)
+                VALUES (?, 1, 'c1_s0', '天気', '今日はいい天気だね！', 'ctx', ?, ?)
+                """,
+                (
+                    novel_a["id"],
+                    json.dumps([{"role": "assistant", "content": "Weather.", "mode": "translate"}], ensure_ascii=False),
+                    "2026-11-28T10:00:00+00:00",
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO trouble_items
+                    (item_type, item_key, display_text, reading, book_id, last_chapter_index,
+                     jj_views, en_reveals, trouble_score, updated_at)
+                VALUES ('word', '天気|てんき', '天気', 'てんき', ?, 1, 2, 1, 2.5, ?)
+                """,
+                (novel_a["id"], "2026-11-28T10:00:00+00:00"),
+            )
+            conn.execute(
+                """
+                INSERT INTO dict_cache (lemma, reading, jj_json, provider, model, updated_at)
+                VALUES ('天気', 'てんき', '{"simple_definition":"空の様子"}', 'llamacpp', 'm', ?)
+                """,
+                ("2026-11-28T10:00:00+00:00",),
+            )
+            conn.execute(
+                """
+                INSERT INTO quiz_sessions
+                    (book_id, chapter_index, trigger_type, total_questions, correct_count, questions_json, created_at)
+                VALUES (?, 1, 'manual', 10, 9, '[]', '2026-11-28T10:05:00+00:00')
+                """,
+                (novel_a["id"],),
+            )
+
+        # Relocate EPUB/Manga to different paths & filenames -> rescan must keep progress & notes by file_hash
+        novel_moved = config.BOOKS_DIR / "renamed_novel.epub"
+        manga_moved = config.MANGA_DIR / "sub" / "renamed_manga.epub"
+        manga_moved.parent.mkdir(parents=True, exist_ok=True)
+        novel_src.rename(novel_moved)
+        manga_src.rename(manga_moved)
+        client_a.post("/api/books/scan")
+        client_a.post("/api/manga/scan")
+        books_after_move = client_a.get("/api/books").json()["books"]
+        moved_novel_rec = next(b for b in books_after_move if b["title"] == "携帯小説")
+        assert moved_novel_rec["id"] == novel_a["id"]
+        assert moved_novel_rec["progress"]["chapter_index"] == 1
+        assert abs(moved_novel_rec["progress"]["scroll_ratio"] - 0.42) < 0.01
+        assert len(client_a.get(f"/api/notes?book_id={novel_a['id']}").json()["notes"]) == 1
+
+        # Export portable save (with OCR) and confirm secrets/paths are stripped
+        export_res = client_a.get("/api/sync/export?include_ocr=true")
+        assert export_res.status_code == 200
+        save_a = export_res.json()
+        assert save_a["version"] == 1
+        assert "gemini_api_key" not in save_a["preferences"]
+        assert "llamacpp_model_path" not in save_a["preferences"]
+        assert save_a["preferences"]["novel_view_mode"] == "full"
+        assert len(save_a["books"]) == 4
+
+        # Also verify Settings UI includes sync controls
+        html = client_a.get("/").text
+        for elem_id in (
+            "input-sync-save-path",
+            "chk-sync-include-ocr",
+            "btn-sync-export",
+            "btn-sync-import",
+            "btn-sync-now",
+        ):
+            assert elem_id in html
+
+    # Device B (Galaxy S25 simulation): completely separate books/manga folders & fresh SQLite DB
+    dev_b_root = tmp_path / "device_b"
+    books_b = dev_b_root / "books"
+    manga_b = dev_b_root / "manga"
+    db_b = dev_b_root / "data" / "app_b.db"
+    books_b.mkdir(parents=True)
+    manga_b.mkdir(parents=True)
+    # Create dummy spacer book first so book_ids on Device B differ from Device A!
+    _build_sample_epub(books_b / "00_spacer.epub", title="スペーサー")
+    (books_b / "android_novel.epub").write_bytes(novel_moved.read_bytes())
+    (manga_b / "android_manga.epub").write_bytes(manga_moved.read_bytes())
+
+    orig_books, orig_manga, orig_db_cfg, orig_db_active = (
+        config.BOOKS_DIR,
+        config.MANGA_DIR,
+        config.DB_PATH,
+        db._ACTIVE_DB_PATH,
+    )
+    try:
+        config.BOOKS_DIR = books_b
+        config.MANGA_DIR = manga_b
+        config.DB_PATH = db_b
+        db.set_db_path(db_b)
+        db.init_db()
+
+        with TestClient(app) as client_b:
+            client_b.post("/api/books/scan")
+            client_b.post("/api/manga/scan")
+            books_b_list = client_b.get("/api/books").json()["books"]
+            novel_b = next(b for b in books_b_list if b["title"] == "携帯小説")
+            assert novel_b["id"] != novel_a["id"]  # Different local PK IDs!
+
+            imp1 = client_b.post("/api/sync/import", json=save_a)
+            assert imp1.status_code == 200
+            summary = imp1.json()["imported"]
+            assert summary["books_matched"] == 2
+            assert summary["notes_added"] == 1
+            assert summary["grammar_merged"] == 1
+            assert summary["ocr_pages_imported"] == 1
+            assert summary["quizzes_added"] == 1
+
+            # Idempotent re-import produces zero duplicate notes/quizzes
+            imp2 = client_b.post("/api/sync/import", json=save_a)
+            assert imp2.status_code == 200
+            assert imp2.json()["imported"]["notes_added"] == 0
+            assert imp2.json()["imported"]["quizzes_added"] == 0
+
+            # Device B reads ahead & writes a new note -> 2-way sync-now merges both cleanly
+            client_b.put(
+                f"/api/books/{novel_b['id']}/progress",
+                json={"chapter_index": 2, "scroll_ratio": 0.75, "reading_seconds_delta": 30},
+            )
+            client_b.post(
+                "/api/notes",
+                json={
+                    "book_id": novel_b["id"],
+                    "chapter_index": 2,
+                    "sent_id": "c2_s0",
+                    "quote_text": "風が少し冷たくなった。",
+                    "note_text": "Note from S25",
+                    "category": "quote",
+                    "color": "blue",
+                },
+            )
+
+            shared_save = tmp_path / "shared" / "shiori_save.json"
+            sync_res = client_b.post(
+                "/api/sync/sync-now",
+                json={"path": str(shared_save), "include_ocr": True},
+            )
+            assert sync_res.status_code == 200
+            assert shared_save.is_file()
+            merged_json = json.loads(shared_save.read_text(encoding="utf-8"))
+            novel_merged = next(b for b in merged_json["books"] if b["title"] == "携帯小説")
+            assert novel_merged["progress"]["chapter_index"] == 2
+            assert novel_merged["progress"]["reading_seconds"] == 150
+            assert len(novel_merged["notes"]) == 2
+
+            status_res = client_b.get("/api/sync/status")
+            assert status_res.status_code == 200
+            assert status_res.json()["counts"]["notes"] == 2
+    finally:
+        config.BOOKS_DIR = orig_books
+        config.MANGA_DIR = orig_manga
+        config.DB_PATH = orig_db_cfg
+        db.set_db_path(orig_db_active)
+
+
+
 
 
 

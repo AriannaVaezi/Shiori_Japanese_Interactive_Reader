@@ -115,6 +115,7 @@ Trigger a 10-question round from **Clear Chapter Quiz (10 Qs)** at the end of a 
 | **Saved Quotes & Notes** | `GET /api/notes`, `POST /api/notes`, `PUT /api/notes/{id}`, `POST /api/notes/unhighlight`, `DELETE /api/notes/{id}` |
 | **Quizzes** | `POST /api/quiz/generate`, `POST /api/quiz/submit`, `GET /api/quiz/history` |
 | **Settings & LLM** | `GET /api/settings`, `PUT /api/settings`, `GET /api/llm/status`, `GET /api/llm/llamacpp-models`, `GET /api/llm/ollama-models`, `POST /api/llm/test` |
+| **Save & Cross-Device Sync** | `GET /api/sync/status`, `GET /api/sync/export`, `POST /api/sync/import`, `POST /api/sync/sync-now` |
 
 ---
 
@@ -184,6 +185,14 @@ uv run python run.py --lan
 ```
 
 The terminal prints the `http://<your-PC-LAN-IP>:8000` link to open on your phone.
+
+### Portable Save File & Cross-Device Sync
+Shiori exports and merges reading progress, highlights/notes, grammar/translation Q&A, Trouble Radar, J-J dictionary cache, and optional Manga OCR caches in a single hash-keyed `shiori_save.json` file (independent of Windows/Android file paths and without exporting API keys). You can export, import, or configure an auto-synced `shiori_save.json` in **Settings**, or pass custom storage paths:
+
+```powershell
+uv run python run.py --data-dir D:\ShioriData --books-dir D:\Books --manga-dir D:\Manga --save-file D:\Sync\shiori_save.json
+```
+*(Or via environment variables: `SHIORI_DATA_DIR`, `SHIORI_BOOKS_DIR`, `SHIORI_MANGA_DIR`, `SHIORI_JAMDICT_PATH`, and `SHIORI_SAVE_FILE`.)*
 
 ---
 
