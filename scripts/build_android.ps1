@@ -36,7 +36,12 @@ function Compress-GzipIfNeeded {
     $tmpPath = "$DestGzipPath.tmp"
     if (Test-Path $tmpPath) { Remove-Item -Force $tmpPath }
 
-    $inStream = [System.IO.File]::OpenRead($SourcePath)
+    $inStream = [System.IO.File]::Open(
+        $SourcePath,
+        [System.IO.FileMode]::Open,
+        [System.IO.FileAccess]::Read,
+        [System.IO.FileShare]::ReadWrite
+    )
     try {
         $outStream = [System.IO.File]::Create($tmpPath)
         try {
@@ -56,7 +61,8 @@ function Compress-GzipIfNeeded {
 }
 
 Write-Host "[android] Syncing shared backend app/ -> $PyDest"
-if (Test-Path $PyDest) { Remove-Item -Recurse -Force $PyDest }
+$PyRootDest = Join-Path $AndroidRoot "app\src\main\python"
+if (Test-Path $PyRootDest) { Remove-Item -Recurse -Force $PyRootDest }
 New-Item -ItemType Directory -Force -Path $PyDest | Out-Null
 $AppSrc = Join-Path $RepoRoot "app"
 Get-ChildItem -Path $AppSrc -Recurse -File | Where-Object {
@@ -67,6 +73,24 @@ Get-ChildItem -Path $AppSrc -Recurse -File | Where-Object {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
     Copy-Item -Force $_.FullName $target
 }
+
+$SitePackages = Join-Path $RepoRoot ".venv\Lib\site-packages"
+foreach ($pkg in @("jamdict", "puchikarui", "chirptext")) {
+    $pkgSrc = Join-Path $SitePackages $pkg
+    if (-not (Test-Path $pkgSrc)) {
+        throw "Pure-Python package '$pkg' not found in $SitePackages. Run 'uv sync' first."
+    }
+    $pkgDest = Join-Path $PyRootDest $pkg
+    Get-ChildItem -Path $pkgSrc -Recurse -File | Where-Object {
+        $_.FullName -notmatch "\\__pycache__(\\|$)" -and $_.Extension -notin @(".pyc", ".pyo")
+    } | ForEach-Object {
+        $rel = $_.FullName.Substring($pkgSrc.Length).TrimStart("\")
+        $target = Join-Path $pkgDest $rel
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+        Copy-Item -Force $_.FullName $target
+    }
+}
+Write-Host "[android] Synced pure-Python jamdict, puchikarui, and chirptext -> $PyRootDest"
 
 Write-Host "[android] Syncing shared frontend static/ -> $StaticDest"
 if (Test-Path $StaticDest) { Remove-Item -Recurse -Force $StaticDest }
@@ -94,6 +118,17 @@ if ($SkipBuild) {
 
 $javaCmd = Get-Command java -ErrorAction SilentlyContinue
 if (-not $javaCmd) {
+    $adoptiumRoot = "C:\Program Files\Eclipse Adoptium"
+    if (Test-Path $adoptiumRoot) {
+        $jdkDir = Get-ChildItem -Directory $adoptiumRoot | Sort-Object Name -Descending | Select-Object -First 1
+        if ($jdkDir -and (Test-Path (Join-Path $jdkDir.FullName "bin\java.exe"))) {
+            $env:JAVA_HOME = $jdkDir.FullName
+            $env:Path = (Join-Path $jdkDir.FullName "bin") + ";" + $env:Path
+            $javaCmd = Get-Command java -ErrorAction SilentlyContinue
+        }
+    }
+}
+if (-not $javaCmd) {
     throw "JDK 17+ ('java') not found in PATH. Install JDK 17 (e.g. winget install EclipseAdoptium.Temurin.17.JDK) and reopen your terminal."
 }
 
@@ -103,6 +138,7 @@ if (-not $sdkDir) { $sdkDir = Join-Path $env:LOCALAPPDATA "Android\Sdk" }
 if (-not (Test-Path $sdkDir)) {
     throw "Android SDK not found at '$sdkDir'. Install Android SDK Command-line Tools & platform 35 (see docs/ANDROID_BUILD.md)."
 }
+$env:ANDROID_HOME = $sdkDir
 
 $localProps = Join-Path $AndroidRoot "local.properties"
 if (-not (Test-Path $localProps)) {
@@ -117,9 +153,15 @@ if ($gradleExe -eq "gradle" -and -not (Get-Command gradle -ErrorAction SilentlyC
     throw "Neither android\gradlew.bat nor global 'gradle' found. Open android/ once or install Gradle 8.11+."
 }
 
+$gradleArgs = @($gradleTask)
+$venvPython = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+if (Test-Path $venvPython) {
+    $gradleArgs += "-PchaquopyBuildPython=$venvPython"
+}
+
 Push-Location $AndroidRoot
 try {
-    & $gradleExe $gradleTask
+    & $gradleExe @gradleArgs
     if ($LASTEXITCODE -ne 0) {
         throw "Gradle build failed with exit code $LASTEXITCODE"
     }

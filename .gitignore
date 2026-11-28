@@ -15,12 +15,13 @@ __pycache__/
 
 # Android build outputs, signing secrets, and build-time synced mirrors
 android/.gradle/
+android/.kotlin/
 android/build/
 android/app/build/
 android/local.properties
 android/keystore.properties
 android/prebuilt/
-android/app/src/main/python/app/
+android/app/src/main/python/
 android/app/src/main/assets/static/
 android/app/src/main/assets/dict/
 android/app/src/main/jniLibs/

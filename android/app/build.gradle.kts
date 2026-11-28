@@ -91,6 +91,10 @@ android {
 chaquopy {
     defaultConfig {
         version = "3.12"
+        val customBuildPython = providers.gradleProperty("chaquopyBuildPython").orNull
+        if (!customBuildPython.isNullOrBlank()) {
+            buildPython(customBuildPython)
+        }
         pip {
             // Pin pure-Python Pydantic v1 so Chaquopy does not require Rust pydantic-core cross-compilation
             install("pydantic==1.10.21")
@@ -100,7 +104,6 @@ chaquopy {
             install("beautifulsoup4==4.12.3")
             install("lxml")
             install("pillow")
-            install("jamdict==0.1a11.post2")
             install("python-multipart==0.0.20")
         }
     }
