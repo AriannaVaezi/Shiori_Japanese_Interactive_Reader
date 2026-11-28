@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import json
 import random
 import re
 import threading
@@ -61,9 +62,19 @@ def _read_token_field(raw: Any, *names: str, default: Any = "") -> Any:
 
 
 class _JavaMorpheme:
-    """Adapter presenting Java SudachiToken / mock objects with the SudachiPy morpheme API."""
+    """Adapter presenting Java SudachiToken / JSON rows / mock objects with the SudachiPy API."""
 
     def __init__(self, raw: Any) -> None:
+        if isinstance(raw, (list, tuple)) and len(raw) >= 8:
+            self._surface = str(raw[0])
+            self._dict_form = str(raw[1])
+            self._norm_form = str(raw[2])
+            self._reading_form = str(raw[3])
+            self._pos = (str(raw[4]), str(raw[5]))
+            self._begin = int(raw[6])
+            self._end = int(raw[7])
+            return
+
         self._surface = str(_read_token_field(raw, "surface", "getSurface", default=""))
         self._dict_form = str(
             _read_token_field(raw, "dictionaryForm", "getDictionaryForm", "dictionary_form", default="")
@@ -113,8 +124,15 @@ class _JavaSudachiTokenizer:
         self._bridge = bridge
 
     def tokenize(self, text: str) -> list[_JavaMorpheme]:
+        if hasattr(self._bridge, "tokenizeJson"):
+            rows = json.loads(str(self._bridge.tokenizeJson(text)))
+            return [_JavaMorpheme(row) for row in rows]
         raw_tokens = self._bridge.tokenize(text)
-        return [_JavaMorpheme(tok) for tok in raw_tokens]
+        if hasattr(raw_tokens, "size") and hasattr(raw_tokens, "get"):
+            raw_iter = [raw_tokens.get(i) for i in range(int(raw_tokens.size()))]
+        else:
+            raw_iter = raw_tokens
+        return [_JavaMorpheme(tok) for tok in raw_iter]
 
 
 def set_custom_tokenizer(tokenizer: Any) -> None:
@@ -391,6 +409,9 @@ def _render_slice_with_ruby(
     inline_breaks: dict[int, list[str]],
 ) -> str:
     """Render plain[sl_start:sl_end] back into HTML preserving <ruby> and <br/>."""
+    plain_len = len(plain)
+    sl_start = max(0, min(plain_len, sl_start))
+    sl_end = max(sl_start, min(plain_len, sl_end))
     parts: list[str] = []
     pos = sl_start
     span_idx = 0
@@ -504,8 +525,8 @@ def _tokenize_sentence(
     tok_parts: list[str] = []
     cursor = sent_start
     for tok in merged:
-        t_start = tok["begin"]
-        t_end = tok["end"]
+        t_start = max(cursor, min(sent_end, tok["begin"]))
+        t_end = max(t_start, min(sent_end, tok["end"]))
         if t_start > cursor:
             tok_parts.append(
                 _render_slice_with_ruby(plain, cursor, t_start, ruby_spans, inline_breaks)

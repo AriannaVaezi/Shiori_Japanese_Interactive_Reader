@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
@@ -135,6 +136,49 @@ def test_java_sudachi_bridge_tokenizer_roundtrip() -> None:
         assert quiz["blanked_sentence"] == "猫＿＿走る。"
     finally:
         tokenizer.reset_tokenizer()
+
+
+def test_java_sudachi_arraylist_and_json_bridge() -> None:
+    class _NonIterableArrayList:
+        def __init__(self, items: list[_FakeJavaToken]) -> None:
+            self._items = items
+
+        def size(self) -> int:
+            return len(self._items)
+
+        def get(self, idx: int) -> _FakeJavaToken:
+            return self._items[idx]
+
+    class _ArrayListBridge(_FakeSudachiBridge):
+        def tokenize(self, text: str) -> _NonIterableArrayList:  # type: ignore[override]
+            return _NonIterableArrayList(super().tokenize(text))
+
+    class _JsonBridge:
+        def tokenizeJson(self, text: str) -> str:
+            rows = [
+                [
+                    t.getSurface(),
+                    t.getDictionaryForm(),
+                    t.getNormalizedForm(),
+                    t.getReadingForm(),
+                    t.getPos0(),
+                    t.getPos1(),
+                    t.getBegin(),
+                    t.getEnd(),
+                ]
+                for t in _FakeSudachiBridge().tokenize(text)
+            ]
+            return json.dumps(rows, ensure_ascii=False)
+
+    for bridge in (_ArrayListBridge(), _JsonBridge()):
+        tokenizer.set_custom_tokenizer(tokenizer._JavaSudachiTokenizer(bridge))
+        try:
+            tokens = tokenizer.tokenize_plain_text("猫が走る。")
+            assert [t["surface"] for t in tokens] == ["猫", "が", "走る", "。"]
+            assert tokens[2]["lemma"] == "走る"
+            assert tokens[2]["reading"] == "はしる"
+        finally:
+            tokenizer.reset_tokenizer()
 
 
 def test_gemini_rest_fallback_without_genai_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -304,3 +348,23 @@ def test_health_endpoint() -> None:
         resp = client.get("/api/health")
     assert resp.status_code == 200
     assert resp.json() == {"ok": True}
+
+
+def test_tokenizer_clamps_out_of_bounds_and_non_bmp() -> None:
+    class _OutOfBoundsBridge:
+        def tokenizeJson(self, text: str) -> str:
+            # Simulate a non-BMP character or slightly shifted UTF-16 offset past len(text)
+            rows = [
+                [text, text, text, text, "名詞", "普通名詞", 0, len(text) + 3],
+            ]
+            return json.dumps(rows, ensure_ascii=False)
+
+    tokenizer.set_custom_tokenizer(tokenizer._JavaSudachiTokenizer(_OutOfBoundsBridge()))
+    try:
+        html_out, sentences, total_chars = tokenizer.tokenize_chapter_html("<p>あ𠮟い。</p>", 0)
+        assert len(sentences) == 1
+        assert sentences[0]["text"] == "あ𠮟い。"
+        assert total_chars == 4
+        assert "あ𠮟い。" in html_out
+    finally:
+        tokenizer.reset_tokenizer()

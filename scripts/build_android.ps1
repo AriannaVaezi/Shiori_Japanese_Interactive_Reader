@@ -97,10 +97,14 @@ if (Test-Path $StaticDest) { Remove-Item -Recurse -Force $StaticDest }
 Copy-Item -Recurse -Force (Join-Path $RepoRoot "static") $StaticDest
 
 if (-not $Lite) {
+    foreach ($stale in @("system.dic.gz", "jamdict.db.gz")) {
+        $stalePath = Join-Path $DictDest $stale
+        if (Test-Path $stalePath) { Remove-Item -Force $stalePath }
+    }
     $sudachiSrc = Join-Path $RepoRoot ".venv\Lib\site-packages\sudachidict_core\resources\system.dic"
     $jamdictSrc = Join-Path $RepoRoot "data\jamdict.db"
-    Compress-GzipIfNeeded -SourcePath $sudachiSrc -DestGzipPath (Join-Path $DictDest "system.dic.gz")
-    Compress-GzipIfNeeded -SourcePath $jamdictSrc -DestGzipPath (Join-Path $DictDest "jamdict.db.gz")
+    Compress-GzipIfNeeded -SourcePath $sudachiSrc -DestGzipPath (Join-Path $DictDest "system.dic.zbin")
+    Compress-GzipIfNeeded -SourcePath $jamdictSrc -DestGzipPath (Join-Path $DictDest "jamdict.db.zbin")
 } else {
     Write-Host "[android] -Lite specified: skipping system.dic / jamdict.db bundling"
 }
@@ -170,7 +174,11 @@ try {
 }
 
 $variantDir = if ($Release) { "release" } else { "debug" }
-$apkDir = Join-Path $AndroidRoot "app\build\outputs\apk\$variantDir"
+if ($env:LOCALAPPDATA) {
+    $apkDir = Join-Path $env:LOCALAPPDATA "ShioriAndroidBuild\app\outputs\apk\$variantDir"
+} else {
+    $apkDir = Join-Path $AndroidRoot "app\build\outputs\apk\$variantDir"
+}
 $apk = Get-ChildItem -Path $apkDir -Filter "*.apk" | Select-Object -First 1
 if (-not $apk) {
     throw "Build succeeded but no APK found in $apkDir"

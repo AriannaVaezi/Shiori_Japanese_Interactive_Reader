@@ -20,8 +20,8 @@ android {
         applicationId = "com.shiori.reader"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 5
+        versionName = "0.1.4"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -70,7 +70,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("gz", "dic", "db")
+        noCompress += listOf("zbin", "dic", "db")
     }
 
     packaging {
@@ -110,7 +110,7 @@ chaquopy {
 }
 
 dependencies {
-    implementation("com.worksap.nlp:sudachi:0.7.5")
+    implementation("com.worksap.nlp:sudachi:0.8.2")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity-ktx:1.9.3")

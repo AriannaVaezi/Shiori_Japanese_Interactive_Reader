@@ -32,7 +32,7 @@ object AssetExtractor {
 
         extractOptionalGzipAsset(
             assets = context.assets,
-            assetPath = "dict/system.dic.gz",
+            assetPath = "dict/system.dic.zbin",
             targetFile = paths.sudachiDicFile,
             label = "Extracting offline Japanese tokenizer (first launch only)…",
             onStatus = onStatus,
@@ -40,7 +40,7 @@ object AssetExtractor {
 
         extractOptionalGzipAsset(
             assets = context.assets,
-            assetPath = "dict/jamdict.db.gz",
+            assetPath = "dict/jamdict.db.zbin",
             targetFile = paths.jamdictFile,
             label = "Extracting offline JMdict dictionary (first launch only)…",
             onStatus = onStatus,

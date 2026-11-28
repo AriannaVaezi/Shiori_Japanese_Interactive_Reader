@@ -75,10 +75,11 @@ class ShioriServerService : Service() {
                     _state.value = ServerState.Loading(msg)
                 }
 
-                if (paths.sudachiDicFile.isFile) {
-                    _state.value = ServerState.Loading("Loading offline Japanese tokenizer…")
-                    SudachiBridge.getInstance().init(paths.sudachiDicFile)
+                require(paths.sudachiDicFile.isFile) {
+                    "Offline Japanese tokenizer dictionary missing at ${paths.sudachiDicFile.absolutePath}"
                 }
+                _state.value = ServerState.Loading("Loading offline Japanese tokenizer…")
+                SudachiBridge.getInstance().init(paths.sudachiDicFile)
 
                 _state.value = ServerState.Loading("Starting Python reader backend…")
                 if (!Python.isStarted()) {
@@ -105,6 +106,7 @@ class ShioriServerService : Service() {
                 waitUntilHealthy("$baseUrl/api/health")
                 _state.value = ServerState.Ready("$baseUrl/")
             } catch (t: Throwable) {
+                android.util.Log.e("ShioriServer", "Startup failed", t)
                 started = false
                 _state.value = ServerState.Error(t.message ?: t.javaClass.simpleName)
             }
