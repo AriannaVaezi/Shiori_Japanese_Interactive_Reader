@@ -69,6 +69,9 @@ let fullBookSessionNonce = 0;
 let fullBookObserver = null;
 let fullBookScrollRaf = null;
 let suppressFullBookScrollUntil = 0;
+let lastStableReaderAnchor = null;
+let pendingFullscreenRestore = null;
+let fullscreenRestoreTimer = null;
 const fullBookLoadedChapters = new Map();
 const fullBookLoadingChapters = new Map();
 
@@ -113,8 +116,63 @@ function syncReaderFullscreenUi() {
   }
 }
 
+function captureReaderAnchor() {
+  if (!state.currentBook || !state.currentChapter || readerView.hidden) return null;
+  const chIdx = state.currentChapter.chapter_index;
+  return {
+    bookId: state.currentBook.id,
+    chapterIndex: chIdx,
+    anchorSent: findVisibleAnchorSentence(chIdx),
+    scrollRatio: getScrollRatio(),
+  };
+}
+
+function cancelPendingFullscreenRestore() {
+  clearTimeout(fullscreenRestoreTimer);
+  fullscreenRestoreTimer = null;
+  pendingFullscreenRestore = null;
+}
+
+function applyReaderAnchorSnapshot(snap) {
+  if (!snap || readerView.hidden || !state.currentBook || state.currentBook.id !== snap.bookId) {
+    return;
+  }
+  suppressFullBookScrollTracking(500);
+  if (isFullBookMode() && state.currentChapter?.chapter_index !== snap.chapterIndex) {
+    chapterSelect.value = String(snap.chapterIndex);
+    setActiveFullBookChapter(snap.chapterIndex);
+  }
+  if (!(snap.anchorSent && scrollToAnchorSentence(snap.anchorSent, snap.chapterIndex))) {
+    setScrollRatio(snap.scrollRatio, snap.chapterIndex);
+  }
+}
+
+function scheduleFullscreenRestore(snap) {
+  if (!snap) return;
+  pendingFullscreenRestore = snap;
+  clearTimeout(fullscreenRestoreTimer);
+  applyReaderAnchorSnapshot(snap);
+  requestAnimationFrame(() => {
+    if (pendingFullscreenRestore === snap) {
+      applyReaderAnchorSnapshot(snap);
+    }
+  });
+  fullscreenRestoreTimer = setTimeout(() => {
+    if (pendingFullscreenRestore === snap) {
+      applyReaderAnchorSnapshot(snap);
+      pendingFullscreenRestore = null;
+      lastStableReaderAnchor = captureReaderAnchor();
+    }
+  }, 160);
+}
+
 export async function toggleReaderFullscreen(forceState = null) {
   if (readerView.hidden) return;
+  const snap = captureReaderAnchor() || lastStableReaderAnchor;
+  btnReaderFullscreen?.blur();
+  suppressFullBookScrollTracking(900);
+  pendingFullscreenRestore = snap;
+
   const wantFullscreen = forceState != null ? Boolean(forceState) : !isReaderFullscreenActive();
 
   if (wantFullscreen) {
@@ -139,6 +197,7 @@ export async function toggleReaderFullscreen(forceState = null) {
     }
   }
   syncReaderFullscreenUi();
+  if (snap) scheduleFullscreenRestore(snap);
 }
 
 export function applyVisualSettings() {
@@ -678,6 +737,7 @@ async function openFullBook(
   requestAnimationFrame(() => {
     if (session !== fullBookSessionNonce) return;
     applyInitialPosition();
+    lastStableReaderAnchor = captureReaderAnchor();
     fullBookObserver = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -723,7 +783,10 @@ export async function openChapter(
         }
       };
       applyJumpPosition();
-      requestAnimationFrame(applyJumpPosition);
+      requestAnimationFrame(() => {
+        applyJumpPosition();
+        lastStableReaderAnchor = captureReaderAnchor();
+      });
       lastProgressSavedMs = Date.now();
       await flushProgress(false);
       return;
@@ -763,6 +826,7 @@ export async function openChapter(
 
   requestAnimationFrame(() => {
     setScrollRatio(restoreScrollRatio);
+    lastStableReaderAnchor = captureReaderAnchor();
   });
   lastProgressSavedMs = Date.now();
   await flushProgress(false);
@@ -773,6 +837,8 @@ export async function openBook(bookId, startChapter = 0, startScroll = 0) {
   if (book.media_type === "manga" && onOpenMangaCb) {
     return onOpenMangaCb(bookId, startChapter);
   }
+  lastStableReaderAnchor = null;
+  cancelPendingFullscreenRestore();
   teardownFullBookState();
   delete contentEl.dataset.fullBookId;
   state.currentBook = book;
@@ -872,6 +938,8 @@ export function initReader({
 
   btnBack.addEventListener("click", async () => {
     await flushProgress(true);
+    lastStableReaderAnchor = null;
+    cancelPendingFullscreenRestore();
     teardownFullBookState();
     delete contentEl.dataset.fullBookId;
     if (isReaderFullscreenActive()) {
@@ -936,8 +1004,12 @@ export function initReader({
   });
 
   document.addEventListener("fullscreenchange", () => {
+    const snap = pendingFullscreenRestore || lastStableReaderAnchor;
     if (!document.fullscreenElement) pseudoReaderFullscreen = false;
     syncReaderFullscreenUi();
+    if (!readerView.hidden && snap) {
+      scheduleFullscreenRestore(snap);
+    }
   });
 
   btnFurigana.addEventListener("click", () => {
@@ -1306,6 +1378,7 @@ export function initReader({
   viewport.addEventListener(
     "wheel",
     (e) => {
+      cancelPendingFullscreenRestore();
       if (state.settings.reading_mode !== "vertical") return;
       if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         e.preventDefault();
@@ -1315,8 +1388,19 @@ export function initReader({
     { passive: false }
   );
 
+  viewport.addEventListener(
+    "touchstart",
+    () => {
+      cancelPendingFullscreenRestore();
+    },
+    { passive: true }
+  );
+
   viewport.addEventListener("scroll", () => {
     scheduleProgressSave();
+    if (Date.now() >= suppressFullBookScrollUntil && !pendingFullscreenRestore) {
+      lastStableReaderAnchor = captureReaderAnchor();
+    }
     if (isFullBookMode() && !fullBookScrollRaf) {
       fullBookScrollRaf = requestAnimationFrame(() => {
         fullBookScrollRaf = null;

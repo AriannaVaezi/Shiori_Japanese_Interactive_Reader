@@ -2818,6 +2818,8 @@ def test_novel_full_book_view_and_fullscreen_mode(temp_env):
         assert "findVisibleAnchorSentence" in reader_js
         assert "scrollToAnchorSentence" in reader_js
         assert "suppressFullBookScrollTracking" in reader_js
+        assert "captureReaderAnchor" in reader_js
+        assert "scheduleFullscreenRestore" in reader_js
 
         lookup_js = client.get("/static/js/lookup.js").text
         assert ".book-chapter-section" in lookup_js
