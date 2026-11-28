@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Shiori Reader</string>
+    <string name="loading_title">Shiori</string>
+    <string name="loading_default">Starting offline Japanese reader…</string>
+</resources>

@@ -10,6 +10,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from app import config, db, llamacpp_manager, llm
+from app.pydantic_compat import model_to_dict
 
 router = APIRouter(prefix="/api", tags=["settings"])
 
@@ -97,7 +98,7 @@ def get_settings():
 async def put_settings(req: SettingsUpdateRequest):
     """Persist settings updates and return the sanitized public settings."""
     updates: dict[str, str] = {}
-    data = req.model_dump(exclude_none=True)
+    data = model_to_dict(req, exclude_none=True)
 
     if bool(data.pop("clear_gemini_key", False)):
         updates["gemini_api_key"] = ""
@@ -194,7 +195,7 @@ async def test_llm(req: LLMTestRequest | None = None):
     """Test connectivity and a minimal response from the selected LLM provider."""
     merged = db.get_all_settings()
     if req is not None:
-        overrides = req.model_dump(exclude_none=True)
+        overrides = model_to_dict(req, exclude_none=True)
         for k, v in overrides.items():
             if k in ("gemini_api_key", "llamacpp_api_key") and not str(v).strip():
                 continue

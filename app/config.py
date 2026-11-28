@@ -24,9 +24,10 @@ def configure_paths(
     manga_dir: str | Path | None = None,
     jamdict_path: str | Path | None = None,
     save_file: str | Path | None = None,
+    static_dir: str | Path | None = None,
 ) -> None:
     """Configure runtime directories/files from env vars or CLI overrides."""
-    global DATA_DIR, DB_PATH, JAMDICT_DB_PATH, BOOKS_DIR, MANGA_DIR, DEFAULT_SAVE_FILE
+    global DATA_DIR, DB_PATH, JAMDICT_DB_PATH, BOOKS_DIR, MANGA_DIR, DEFAULT_SAVE_FILE, STATIC_DIR
 
     env_data = data_dir if data_dir is not None else os.environ.get("SHIORI_DATA_DIR")
     if env_data and str(env_data).strip():
@@ -53,6 +54,10 @@ def configure_paths(
     if env_save is not None:
         cleaned = str(env_save).strip()
         DEFAULT_SAVE_FILE = Path(cleaned).expanduser() if cleaned else None
+
+    env_static = static_dir if static_dir is not None else os.environ.get("SHIORI_STATIC_DIR")
+    if env_static and str(env_static).strip():
+        STATIC_DIR = Path(str(env_static).strip()).expanduser()
 
 
 configure_paths()

@@ -9,8 +9,13 @@ import re
 from typing import Any
 
 import httpx
-from google import genai
-from google.genai import types
+
+try:
+    from google import genai
+    from google.genai import types
+except ImportError:  # Android uses the pure-httpx Gemini REST fallback instead
+    genai = None  # type: ignore[assignment]
+    types = None  # type: ignore[assignment]
 
 from app import llamacpp_manager
 
@@ -236,6 +241,48 @@ def _sync_gemini_chat(
     return text.strip()
 
 
+async def _gemini_rest_chat(
+    api_key: str,
+    model: str,
+    system_prompt: str,
+    messages: list[dict[str, str]],
+    expect_json: bool = False,
+) -> str:
+    """Call Gemini REST API directly via httpx when `google-genai` is unavailable."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    generation_config: dict[str, Any] = {"temperature": 0.3}
+    if expect_json:
+        generation_config["responseMimeType"] = "application/json"
+
+    payload = {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": [
+            {
+                "role": "model" if m.get("role") == "assistant" else "user",
+                "parts": [{"text": m.get("content", "")}],
+            }
+            for m in messages
+        ],
+        "generationConfig": generation_config,
+    }
+    headers = {"x-goog-api-key": api_key}
+
+    try:
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            resp = await client.post(url, json=payload, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+    except httpx.HTTPError as exc:
+        raise LLMUnavailableError(f"Gemini API request failed: {exc}") from exc
+
+    candidates = data.get("candidates") or []
+    parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+    text = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+    if not text:
+        raise LLMUnavailableError("Gemini API returned an empty response.")
+    return text
+
+
 async def _gemini_chat(
     api_key: str,
     model: str,
@@ -243,6 +290,10 @@ async def _gemini_chat(
     messages: list[dict[str, str]],
     expect_json: bool = False,
 ) -> str:
+    if genai is None or types is None:
+        return await _gemini_rest_chat(
+            api_key, model, system_prompt, messages, expect_json=expect_json
+        )
     try:
         return await asyncio.to_thread(
             _sync_gemini_chat, api_key, model, system_prompt, messages, expect_json

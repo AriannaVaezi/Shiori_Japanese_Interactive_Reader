@@ -22,6 +22,10 @@ from app import config
 def default_models_dirs() -> list[Path]:
     """Return ordered candidate directories where local .gguf models may live."""
     candidates: list[Path] = []
+    env_models_dir = os.environ.get("SHIORI_MODELS_DIR", "").strip()
+    if env_models_dir:
+        candidates.append(Path(env_models_dir))
+
     if sys.platform.startswith("win"):
         local_appdata = os.environ.get("LOCALAPPDATA", "").strip()
         if local_appdata:
@@ -42,6 +46,8 @@ def default_models_dirs() -> list[Path]:
             ]
         )
 
+    candidates.append(config.DATA_DIR / "models")
+
     deduped: list[Path] = []
     seen: set[str] = set()
     for p in candidates:
@@ -53,7 +59,13 @@ def default_models_dirs() -> list[Path]:
 
 
 def find_llama_server_binary() -> Path | None:
-    """Locate `llama-server`, preferring the dedicated CUDA build on Windows."""
+    """Locate `llama-server`, preferring explicit env override or the dedicated CUDA build on Windows."""
+    env_bin = os.environ.get("SHIORI_LLAMA_SERVER_BIN", "").strip()
+    if env_bin:
+        candidate = Path(env_bin).expanduser()
+        if candidate.is_file():
+            return candidate
+
     if sys.platform.startswith("win"):
         local_appdata = os.environ.get("LOCALAPPDATA", "").strip()
         local_roots = []
@@ -231,6 +243,9 @@ class ManagedLlamaServer:
 
         alias = self.settings.get("llamacpp_model", "").strip() or model_path.stem
         api_key = self.settings.get("llamacpp_api_key", "").strip()
+        ctx_size = (os.environ.get("SHIORI_LLAMA_CTX") or "4096").strip() or "4096"
+        ngl = (os.environ.get("SHIORI_LLAMA_NGL") or "99").strip()
+        threads = (os.environ.get("SHIORI_LLAMA_THREADS") or "").strip()
 
         cmd = [
             str(binary),
@@ -243,13 +258,15 @@ class ManagedLlamaServer:
             "--alias",
             alias,
             "-c",
-            "4096",
+            ctx_size,
             "-np",
             "1",
-            "-ngl",
-            "99",
             "--jinja",
         ]
+        if ngl:
+            cmd.extend(["-ngl", ngl])
+        if threads:
+            cmd.extend(["-t", threads])
         if api_key:
             cmd.extend(["--api-key", api_key])
 

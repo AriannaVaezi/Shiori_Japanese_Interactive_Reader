@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from app.pydantic_compat import model_to_dict
 from app.services import quiz_service
 
 router = APIRouter(prefix="/api/quiz", tags=["quiz"])
@@ -53,7 +54,7 @@ def submit_quiz(req: QuizSubmitRequest):
         book_id=req.book_id,
         chapter_index=req.chapter_index,
         trigger_type=req.trigger_type,
-        results=[r.model_dump() for r in req.results],
+        results=[model_to_dict(r) for r in req.results],
     )
 
 

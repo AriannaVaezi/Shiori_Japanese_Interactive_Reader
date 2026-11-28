@@ -1,0 +1,306 @@
+"""Unit tests for Android compatibility shims, Sudachi bridge, Gemini REST fallback, and llama.cpp overrides."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import BaseModel
+
+from app import llamacpp_manager, llm, tokenizer
+from app.main import app
+from app.pydantic_compat import model_to_dict
+
+
+class _FakeJavaToken:
+    """Mimics Chaquopy's Java SudachiToken bean getter style."""
+
+    def __init__(
+        self,
+        surface: str,
+        dictionary_form: str,
+        normalized_form: str,
+        reading_form: str,
+        pos0: str,
+        pos1: str,
+        begin: int,
+        end: int,
+    ) -> None:
+        self._surface = surface
+        self._dictionary_form = dictionary_form
+        self._normalized_form = normalized_form
+        self._reading_form = reading_form
+        self._pos0 = pos0
+        self._pos1 = pos1
+        self._begin = begin
+        self._end = end
+
+    def getSurface(self) -> str:
+        return self._surface
+
+    def getDictionaryForm(self) -> str:
+        return self._dictionary_form
+
+    def getNormalizedForm(self) -> str:
+        return self._normalized_form
+
+    def getReadingForm(self) -> str:
+        return self._reading_form
+
+    def getPos0(self) -> str:
+        return self._pos0
+
+    def getPos1(self) -> str:
+        return self._pos1
+
+    def getBegin(self) -> int:
+        return self._begin
+
+    def getEnd(self) -> int:
+        return self._end
+
+
+class _FakeSudachiBridge:
+    """Tiny deterministic SudachiBridge double for testing _JavaSudachiTokenizer."""
+
+    _LEXICON: dict[str, list[tuple[str, str, str, str, str, str]]] = {
+        "食べた": [
+            ("食べ", "食べる", "食べる", "タベ", "動詞", "一般"),
+            ("た", "た", "た", "タ", "助動詞", "*"),
+        ],
+        "食べる": [
+            ("食べる", "食べる", "食べる", "タベル", "動詞", "一般"),
+        ],
+        "猫が走る。": [
+            ("猫", "猫", "猫", "ネコ", "名詞", "普通名詞"),
+            ("が", "が", "が", "ガ", "助詞", "格助詞"),
+            ("走る", "走る", "走る", "ハシル", "動詞", "一般"),
+            ("。", "。", "。", "。", "補助記号", "句点"),
+        ],
+        "猫": [
+            ("猫", "猫", "猫", "ネコ", "名詞", "普通名詞"),
+        ],
+        "走る": [
+            ("走る", "走る", "走る", "ハシル", "動詞", "一般"),
+        ],
+        "が": [
+            ("が", "が", "が", "ガ", "助詞", "格助詞"),
+        ],
+        "。": [
+            ("。", "。", "。", "。", "補助記号", "句点"),
+        ],
+    }
+
+    def tokenize(self, text: str) -> list[_FakeJavaToken]:
+        specs = self._LEXICON.get(text)
+        if specs is None:
+            return [_FakeJavaToken(text, text, text, text, "名詞", "普通名詞", 0, len(text))]
+        out: list[_FakeJavaToken] = []
+        cursor = 0
+        for surf, lemma, norm, reading, pos0, pos1 in specs:
+            end = cursor + len(surf)
+            out.append(_FakeJavaToken(surf, lemma, norm, reading, pos0, pos1, cursor, end))
+            cursor = end
+        return out
+
+
+def test_java_sudachi_bridge_tokenizer_roundtrip() -> None:
+    bridge = _FakeSudachiBridge()
+    wrapped = tokenizer._JavaSudachiTokenizer(bridge)
+    tokenizer.set_custom_tokenizer(wrapped)
+    try:
+        plain_tokens = tokenizer.tokenize_plain_text("猫が走る。")
+        surfaces = [t["surface"] for t in plain_tokens]
+        assert surfaces == ["猫", "が", "走る", "。"]
+        assert plain_tokens[0]["reading"] == "ねこ"
+        assert plain_tokens[0]["clickable"] is True
+        assert plain_tokens[3]["clickable"] is False
+
+        html_out, sentences, total_chars = tokenizer.tokenize_chapter_html("<p>猫が走る。</p>", 0)
+        assert len(sentences) == 1
+        assert sentences[0]["text"] == "猫が走る。"
+        assert total_chars == 5
+        assert 'data-lemma="走る"' in html_out
+
+        assert tokenizer.lemmatize_single_word("食べた") == "食べる"
+        assert tokenizer.chunk_into_bunsetsu("猫が走る。") == ["猫が", "走る。"]
+
+        quiz = tokenizer.extract_particle_quiz("猫が走る。")
+        assert quiz is not None
+        assert quiz["correct"] == "が"
+        assert quiz["blanked_sentence"] == "猫＿＿走る。"
+    finally:
+        tokenizer.reset_tokenizer()
+
+
+def test_gemini_rest_fallback_without_genai_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    class _FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [{"text": '{"summary": "テスト"}'}],
+                        }
+                    }
+                ]
+            }
+
+    class _FakeAsyncClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> _FakeAsyncClient:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        async def post(self, url: str, json: dict[str, Any], headers: dict[str, str]) -> _FakeResponse:
+            captured["url"] = url
+            captured["json"] = json
+            captured["headers"] = headers
+            return _FakeResponse()
+
+    monkeypatch.setattr(llm, "genai", None)
+    monkeypatch.setattr(llm, "types", None)
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
+
+    result = asyncio.run(
+        llm._gemini_chat(
+            api_key="test-key-123",
+            model="gemini-2.5-flash",
+            system_prompt="You are a tutor.",
+            messages=[{"role": "user", "content": "Explain 猫"}],
+            expect_json=True,
+        )
+    )
+    assert result == '{"summary": "テスト"}'
+    assert captured["url"] == (
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    )
+    assert captured["headers"]["x-goog-api-key"] == "test-key-123"
+    assert captured["json"]["generationConfig"]["responseMimeType"] == "application/json"
+    assert captured["json"]["contents"] == [
+        {"role": "user", "parts": [{"text": "Explain 猫"}]}
+    ]
+
+
+def test_gemini_rest_fallback_raises_on_empty_candidates(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _EmptyResponse:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {"candidates": []}
+
+    class _FakeAsyncClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> _FakeAsyncClient:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        async def post(self, *args: Any, **kwargs: Any) -> _EmptyResponse:
+            return _EmptyResponse()
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
+    with pytest.raises(llm.LLMUnavailableError):
+        asyncio.run(
+            llm._gemini_rest_chat(
+                api_key="test-key",
+                model="gemini-2.5-flash",
+                system_prompt="sys",
+                messages=[{"role": "user", "content": "hi"}],
+            )
+        )
+
+
+def test_llamacpp_android_env_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_bin = tmp_path / "libllama_server.so"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    gguf_file = models_dir / "qwen-test.gguf"
+    gguf_file.write_bytes(b"GGUF")
+
+    monkeypatch.setenv("SHIORI_LLAMA_SERVER_BIN", str(fake_bin))
+    monkeypatch.setenv("SHIORI_MODELS_DIR", str(models_dir))
+    monkeypatch.setenv("SHIORI_LLAMA_NGL", "0")
+    monkeypatch.setenv("SHIORI_LLAMA_THREADS", "6")
+    monkeypatch.setenv("SHIORI_LLAMA_CTX", "2048")
+
+    assert llamacpp_manager.find_llama_server_binary() == fake_bin
+    assert llamacpp_manager.default_models_dirs()[0] == models_dir
+    assert llamacpp_manager.resolve_model_path("") == gguf_file
+
+    spawned_cmds: list[list[str]] = []
+
+    class _DummyProc:
+        returncode = None
+
+        def poll(self) -> int | None:
+            return None
+
+    def _fake_popen(cmd: list[str], **kwargs: Any) -> _DummyProc:
+        spawned_cmds.append(cmd)
+        return _DummyProc()
+
+    monkeypatch.setattr(llamacpp_manager, "is_port_open", lambda h, p: False)
+    monkeypatch.setattr(llamacpp_manager.subprocess, "Popen", _fake_popen)
+
+    mgr = llamacpp_manager.ManagedLlamaServer(
+        settings={"llm_provider": "llamacpp", "llamacpp_autostart": "true"},
+        log_path=tmp_path / "llama.log",
+    )
+    ok, err = mgr.launch()
+    assert ok is True
+    assert err == ""
+    assert spawned_cmds
+    cmd = spawned_cmds[0]
+    assert cmd[0] == str(fake_bin)
+    assert "-c" in cmd and cmd[cmd.index("-c") + 1] == "2048"
+    assert "-ngl" in cmd and cmd[cmd.index("-ngl") + 1] == "0"
+    assert "-t" in cmd and cmd[cmd.index("-t") + 1] == "6"
+
+
+def test_pydantic_compat_v2_and_v1_stub() -> None:
+    class _V2Model(BaseModel):
+        a: int
+        b: str | None = None
+
+    class _V1Stub:
+        def dict(self, exclude_none: bool = False) -> dict[str, Any]:
+            data = {"a": 1, "b": None}
+            if exclude_none:
+                return {k: v for k, v in data.items() if v is not None}
+            return data
+
+    assert model_to_dict(_V2Model(a=7), exclude_none=True) == {"a": 7}
+    assert model_to_dict(_V1Stub(), exclude_none=True) == {"a": 1}
+    assert model_to_dict(_V1Stub(), exclude_none=False) == {"a": 1, "b": None}
+
+
+def test_health_endpoint() -> None:
+    with TestClient(app) as client:
+        resp = client.get("/api/health")
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": True}

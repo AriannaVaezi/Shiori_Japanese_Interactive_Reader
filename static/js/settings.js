@@ -306,18 +306,29 @@ export function initSettings({ onSettingsSaved = null, onDataSynced = null } = {
         }
         throw new Error(msg);
       }
-      const blob = await resp.blob();
-      const objUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = objUrl;
-      a.download = "shiori_save.json";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
-      if (syncStatusHint) {
-        syncStatusHint.className = "field-hint";
-        syncStatusHint.textContent = "Downloaded portable save file (shiori_save.json).";
+      if (window.ShioriAndroid && typeof window.ShioriAndroid.saveTextFile === "function") {
+        const text = await resp.text();
+        const savedPath = window.ShioriAndroid.saveTextFile("shiori_save.json", text);
+        if (syncStatusHint) {
+          syncStatusHint.className = "field-hint";
+          syncStatusHint.textContent = savedPath
+            ? `Saved portable save file to ${savedPath}`
+            : "Saved portable save file (shiori_save.json).";
+        }
+      } else {
+        const blob = await resp.blob();
+        const objUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = objUrl;
+        a.download = "shiori_save.json";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+        if (syncStatusHint) {
+          syncStatusHint.className = "field-hint";
+          syncStatusHint.textContent = "Downloaded portable save file (shiori_save.json).";
+        }
       }
     } catch (err) {
       if (syncStatusHint) {

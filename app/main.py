@@ -79,6 +79,12 @@ async def disable_static_caching(request: Request, call_next):
     return response
 
 
+@app.get("/api/health")
+def health_check():
+    """Lightweight readiness probe used by the Android wrapper."""
+    return {"ok": True}
+
+
 app.include_router(books.router)
 app.include_router(manga.router)
 app.include_router(lookup.router)

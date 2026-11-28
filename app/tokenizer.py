@@ -7,13 +7,18 @@ import random
 import re
 import threading
 from dataclasses import dataclass
+from typing import Any
 
-import sudachipy
+try:
+    import sudachipy
+except ImportError:  # Android/Chaquopy uses Java SudachiBridge instead
+    sudachipy = None  # type: ignore[assignment]
+
 from bs4 import BeautifulSoup, NavigableString, Tag
 
 _TOKENIZER_LOCK = threading.Lock()
-_DICTIONARY: sudachipy.Dictionary | None = None
-_TOKENIZER: sudachipy.Tokenizer | None = None
+_DICTIONARY: Any = None
+_TOKENIZER: Any = None
 
 _SKIP_POS = {"補助記号", "空白"}
 _OPENING_PUNCT = set("「『（([【〈《“‘")
@@ -41,13 +46,110 @@ class RubySpan:
     reading: str
 
 
-def _get_tokenizer() -> sudachipy.Tokenizer:
+def _read_token_field(raw: Any, *names: str, default: Any = "") -> Any:
+    """Read a field from a Java/Chaquopy object, Python object, or dict."""
+    if isinstance(raw, dict):
+        for name in names:
+            if name in raw:
+                return raw[name]
+        return default
+    for name in names:
+        if hasattr(raw, name):
+            val = getattr(raw, name)
+            return val() if callable(val) else val
+    return default
+
+
+class _JavaMorpheme:
+    """Adapter presenting Java SudachiToken / mock objects with the SudachiPy morpheme API."""
+
+    def __init__(self, raw: Any) -> None:
+        self._surface = str(_read_token_field(raw, "surface", "getSurface", default=""))
+        self._dict_form = str(
+            _read_token_field(raw, "dictionaryForm", "getDictionaryForm", "dictionary_form", default="")
+        )
+        self._norm_form = str(
+            _read_token_field(raw, "normalizedForm", "getNormalizedForm", "normalized_form", default="")
+        )
+        self._reading_form = str(
+            _read_token_field(raw, "readingForm", "getReadingForm", "reading_form", default="")
+        )
+        pos = _read_token_field(raw, "partOfSpeech", "getPartOfSpeech", "part_of_speech", default=None)
+        if pos is not None and not isinstance(pos, (str, bytes)):
+            self._pos = tuple(str(x) for x in pos)
+        else:
+            pos0 = str(_read_token_field(raw, "pos0", "getPos0", default="*"))
+            pos1 = str(_read_token_field(raw, "pos1", "getPos1", default="*"))
+            self._pos = (pos0, pos1)
+        self._begin = int(_read_token_field(raw, "begin", "getBegin", default=0))
+        self._end = int(_read_token_field(raw, "end", "getEnd", default=0))
+
+    def surface(self) -> str:
+        return self._surface
+
+    def dictionary_form(self) -> str:
+        return self._dict_form
+
+    def normalized_form(self) -> str:
+        return self._norm_form
+
+    def reading_form(self) -> str:
+        return self._reading_form
+
+    def part_of_speech(self) -> tuple[str, ...]:
+        return self._pos
+
+    def begin(self) -> int:
+        return self._begin
+
+    def end(self) -> int:
+        return self._end
+
+
+class _JavaSudachiTokenizer:
+    """Tokenizer wrapper around Android's `com.shiori.reader.SudachiBridge`."""
+
+    def __init__(self, bridge: Any) -> None:
+        self._bridge = bridge
+
+    def tokenize(self, text: str) -> list[_JavaMorpheme]:
+        raw_tokens = self._bridge.tokenize(text)
+        return [_JavaMorpheme(tok) for tok in raw_tokens]
+
+
+def set_custom_tokenizer(tokenizer: Any) -> None:
+    """Inject a custom tokenizer (e.g. test double or custom Android bridge)."""
+    global _DICTIONARY, _TOKENIZER
+    with _TOKENIZER_LOCK:
+        _DICTIONARY = None
+        _TOKENIZER = tokenizer
+
+
+def reset_tokenizer() -> None:
+    """Reset cached tokenizer and dictionary so the default backend reloads on next use."""
+    global _DICTIONARY, _TOKENIZER
+    with _TOKENIZER_LOCK:
+        _DICTIONARY = None
+        _TOKENIZER = None
+
+
+def _get_tokenizer() -> Any:
     global _DICTIONARY, _TOKENIZER
     if _TOKENIZER is None:
         with _TOKENIZER_LOCK:
             if _TOKENIZER is None:
-                _DICTIONARY = sudachipy.Dictionary()
-                _TOKENIZER = _DICTIONARY.tokenizer(sudachipy.Tokenizer.SplitMode.C)
+                if sudachipy is not None:
+                    _DICTIONARY = sudachipy.Dictionary()
+                    _TOKENIZER = _DICTIONARY.tokenizer(sudachipy.Tokenizer.SplitMode.C)
+                else:
+                    try:
+                        from java import jclass  # type: ignore[import-not-found]
+                    except ImportError as exc:
+                        raise RuntimeError(
+                            "Neither sudachipy nor Android SudachiBridge is available."
+                        ) from exc
+                    bridge = jclass("com.shiori.reader.SudachiBridge").getInstance()
+                    _TOKENIZER = _JavaSudachiTokenizer(bridge)
     return _TOKENIZER
 
 
@@ -65,7 +167,7 @@ def katakana_to_hiragana(text: str) -> str:
     return "".join(out)
 
 
-def _lemma_reading_hiragana(tokenizer: sudachipy.Tokenizer, lemma: str, fallback: str) -> str:
+def _lemma_reading_hiragana(tokenizer: Any, lemma: str, fallback: str) -> str:
     """Compute the dictionary reading of a lemma in hiragana."""
     if not lemma:
         return katakana_to_hiragana(fallback)
@@ -392,7 +494,7 @@ def _tokenize_sentence(
     sent_id: str,
     ruby_spans: list[RubySpan],
     inline_breaks: dict[int, list[str]],
-    tokenizer: sudachipy.Tokenizer,
+    tokenizer: Any,
 ) -> tuple[str, str]:
     """Tokenize one sentence slice and return (sentence_html, plain_sentence_text)."""
     sent_text = plain[sent_start:sent_end]
