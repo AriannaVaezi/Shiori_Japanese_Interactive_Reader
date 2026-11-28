@@ -284,17 +284,48 @@ export function initSettings({ onSettingsSaved = null, onDataSynced = null } = {
     }
   });
 
-  btnSyncExport?.addEventListener("click", () => {
+  btnSyncExport?.addEventListener("click", async () => {
     const includeOcr = chkSyncIncludeOcr?.checked ? "true" : "false";
-    const a = document.createElement("a");
-    a.href = `/api/sync/export?include_ocr=${includeOcr}`;
-    a.download = "shiori_save.json";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    btnSyncExport.disabled = true;
     if (syncStatusHint) {
       syncStatusHint.className = "field-hint";
-      syncStatusHint.textContent = "Downloaded portable save file (shiori_save.json).";
+      syncStatusHint.textContent = "Exporting save file…";
+    }
+    try {
+      const resp = await fetch(`/api/sync/export?include_ocr=${includeOcr}`);
+      if (!resp.ok) {
+        if (resp.status === 404) {
+          throw new Error("Sync API not loaded yet — restart run.py and try again.");
+        }
+        let msg = `HTTP ${resp.status}`;
+        try {
+          const errData = await resp.json();
+          if (errData?.detail) msg = String(errData.detail);
+        } catch {
+          // keep status message
+        }
+        throw new Error(msg);
+      }
+      const blob = await resp.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = "shiori_save.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+      if (syncStatusHint) {
+        syncStatusHint.className = "field-hint";
+        syncStatusHint.textContent = "Downloaded portable save file (shiori_save.json).";
+      }
+    } catch (err) {
+      if (syncStatusHint) {
+        syncStatusHint.className = "test-result err";
+        syncStatusHint.textContent = `Export failed: ${err.message}`;
+      }
+    } finally {
+      btnSyncExport.disabled = false;
     }
   });
 

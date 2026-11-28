@@ -39,6 +39,15 @@ def _parse_iso(ts: str | None) -> datetime | None:
         return None
 
 
+def _safe_json_loads(raw: Any, default: Any) -> Any:
+    if not raw:
+        return default
+    try:
+        return json.loads(raw)
+    except Exception:
+        return default
+
+
 def _is_newer(incoming_ts: str | None, local_ts: str | None) -> bool:
     inc_dt = _parse_iso(incoming_ts)
     if inc_dt is None:
@@ -97,7 +106,7 @@ def export_save_payload(*, include_ocr: bool = False) -> dict[str, Any]:
         for nr in note_rows:
             notes_by_book.setdefault(int(nr["book_id"]), []).append(
                 {
-                    "chapter_index": int(nr["chapter_index"]),
+                    "chapter_index": int(nr["chapter_index"] or 0),
                     "sent_id": nr["sent_id"],
                     "quote_text": nr["quote_text"] or "",
                     "note_text": nr["note_text"] or "",
@@ -115,12 +124,12 @@ def export_save_payload(*, include_ocr: bool = False) -> dict[str, Any]:
         for tr in thread_rows:
             threads_by_book.setdefault(int(tr["book_id"]), []).append(
                 {
-                    "chapter_index": int(tr["chapter_index"]),
+                    "chapter_index": int(tr["chapter_index"] or 0),
                     "sent_id": tr["sent_id"],
                     "target_text": tr["target_text"] or "",
                     "sentence_text": tr["sentence_text"] or "",
                     "context_text": tr["context_text"] or "",
-                    "messages": json.loads(tr["messages_json"] or "[]"),
+                    "messages": _safe_json_loads(tr["messages_json"], []),
                     "updated_at": tr["updated_at"],
                 }
             )
@@ -156,10 +165,10 @@ def export_save_payload(*, include_ocr: bool = False) -> dict[str, Any]:
                 "chapter_count": int(br["chapter_count"] or 0),
                 "progress": (
                     {
-                        "chapter_index": int(prog["chapter_index"]),
-                        "scroll_ratio": float(prog["scroll_ratio"]),
+                        "chapter_index": int(prog["chapter_index"] or 0),
+                        "scroll_ratio": float(prog["scroll_ratio"] or 0.0),
                         "last_sent_id": prog["last_sent_id"],
-                        "reading_seconds": int(prog["reading_seconds"]),
+                        "reading_seconds": int(prog["reading_seconds"] or 0),
                         "updated_at": prog["updated_at"],
                     }
                     if prog
@@ -217,9 +226,9 @@ def export_save_payload(*, include_ocr: bool = False) -> dict[str, Any]:
                 "book_hash": hash_by_book_id.get(int(qr["book_id"])) if qr["book_id"] is not None else None,
                 "chapter_index": qr["chapter_index"],
                 "trigger_type": qr["trigger_type"],
-                "total_questions": int(qr["total_questions"]),
-                "correct_count": int(qr["correct_count"]),
-                "questions": json.loads(qr["questions_json"] or "[]"),
+                "total_questions": int(qr["total_questions"] or 0),
+                "correct_count": int(qr["correct_count"] or 0),
+                "questions": _safe_json_loads(qr["questions_json"], []),
                 "created_at": qr["created_at"],
             }
             for qr in quiz_rows
