@@ -2806,6 +2806,7 @@ def test_novel_full_book_view_and_fullscreen_mode(temp_env):
         assert ".reader-fs-hover-zone" in css
         assert ".book-chapter-section" in css
         assert ".book-chapter-divider" in css
+        assert "overflow-anchor: none;" in css
 
         # 3) JS logic for progressive full-book hydration, chapter-accurate lookup/grammar, and fullscreen toggle
         reader_js = client.get("/static/js/reader.js").text
@@ -2814,6 +2815,9 @@ def test_novel_full_book_view_and_fullscreen_mode(temp_env):
         assert "toggleReaderFullscreen" in reader_js
         assert "reader-fs-bars-open" in reader_js
         assert "resolveChapterIndexFromNode" in reader_js
+        assert "findVisibleAnchorSentence" in reader_js
+        assert "scrollToAnchorSentence" in reader_js
+        assert "suppressFullBookScrollTracking" in reader_js
 
         lookup_js = client.get("/static/js/lookup.js").text
         assert ".book-chapter-section" in lookup_js

@@ -68,6 +68,7 @@ let pseudoReaderFullscreen = false;
 let fullBookSessionNonce = 0;
 let fullBookObserver = null;
 let fullBookScrollRaf = null;
+let suppressFullBookScrollUntil = 0;
 const fullBookLoadedChapters = new Map();
 const fullBookLoadingChapters = new Map();
 
@@ -175,6 +176,54 @@ export function applyVisualSettings() {
   }
 }
 
+function suppressFullBookScrollTracking(ms = 450) {
+  suppressFullBookScrollUntil = Math.max(suppressFullBookScrollUntil, Date.now() + ms);
+}
+
+function findVisibleAnchorSentence(chapterIndex = null) {
+  const chIdx = chapterIndex ?? state.currentChapter?.chapter_index;
+  const root =
+    isFullBookMode() && chIdx != null
+      ? contentEl.querySelector(`.book-chapter-section[data-chapter-index="${chIdx}"]`) || contentEl
+      : contentEl;
+  if (!root) return null;
+  const vpRect = viewport.getBoundingClientRect();
+  const vertical = state.settings.reading_mode === "vertical";
+  for (const el of root.querySelectorAll(".sent")) {
+    const r = el.getBoundingClientRect();
+    if (vertical) {
+      if (r.left <= vpRect.right - 4) {
+        return { sentId: el.dataset.sentId, offset: vpRect.right - r.right };
+      }
+    } else if (r.bottom >= vpRect.top + 4) {
+      return { sentId: el.dataset.sentId, offset: r.top - vpRect.top };
+    }
+  }
+  return null;
+}
+
+function scrollToAnchorSentence(anchor, chapterIndex = null) {
+  if (!anchor?.sentId) return false;
+  const chIdx = chapterIndex ?? state.currentChapter?.chapter_index;
+  const root =
+    isFullBookMode() && chIdx != null
+      ? contentEl.querySelector(`.book-chapter-section[data-chapter-index="${chIdx}"]`) || contentEl
+      : contentEl;
+  const target = root?.querySelector(`.sent[data-sent-id="${CSS.escape(anchor.sentId)}"]`);
+  if (!target) return false;
+  const vpRect = viewport.getBoundingClientRect();
+  const r = target.getBoundingClientRect();
+  suppressFullBookScrollTracking(250);
+  if (state.settings.reading_mode === "vertical") {
+    viewport.scrollTop = 0;
+    viewport.scrollLeft += r.right - vpRect.right + (anchor.offset || 0);
+  } else {
+    viewport.scrollLeft = 0;
+    viewport.scrollTop = Math.max(0, viewport.scrollTop + (r.top - vpRect.top) - (anchor.offset || 0));
+  }
+  return true;
+}
+
 function getScrollRatio() {
   if (isFullBookMode() && state.currentChapter) {
     const sec = contentEl.querySelector(
@@ -184,11 +233,13 @@ function getScrollRatio() {
       const vpRect = viewport.getBoundingClientRect();
       const secRect = sec.getBoundingClientRect();
       if (state.settings.reading_mode === "vertical") {
-        const len = Math.max(1, secRect.width);
-        return Math.min(1, Math.max(0, (secRect.right - vpRect.right) / len));
+        const scrollable = Math.max(0, secRect.width - viewport.clientWidth);
+        if (scrollable <= 0) return 0;
+        return Math.min(1, Math.max(0, (secRect.right - vpRect.right) / scrollable));
       }
-      const len = Math.max(1, secRect.height);
-      return Math.min(1, Math.max(0, (vpRect.top - secRect.top) / len));
+      const scrollable = Math.max(0, secRect.height - viewport.clientHeight);
+      if (scrollable <= 0) return 0;
+      return Math.min(1, Math.max(0, (vpRect.top - secRect.top) / scrollable));
     }
   }
   if (state.settings.reading_mode === "vertical") {
@@ -201,23 +252,27 @@ function getScrollRatio() {
   return Math.min(1, Math.max(0, viewport.scrollTop / maxScroll));
 }
 
-function setScrollRatio(ratio) {
+function setScrollRatio(ratio, targetChapterIndex = null) {
   const clamped = Math.min(1, Math.max(0, Number(ratio) || 0));
-  if (isFullBookMode() && state.currentChapter) {
+  const chIdx = targetChapterIndex ?? state.currentChapter?.chapter_index;
+  if (isFullBookMode() && chIdx != null) {
     const sec = contentEl.querySelector(
-      `.book-chapter-section[data-chapter-index="${state.currentChapter.chapter_index}"]`
+      `.book-chapter-section[data-chapter-index="${chIdx}"]`
     );
     if (sec) {
       const vpRect = viewport.getBoundingClientRect();
       const secRect = sec.getBoundingClientRect();
+      suppressFullBookScrollTracking(250);
       if (state.settings.reading_mode === "vertical") {
         viewport.scrollTop = 0;
-        const delta = secRect.right - vpRect.right - clamped * Math.max(0, secRect.width);
+        const scrollable = Math.max(0, secRect.width - viewport.clientWidth);
+        const delta = secRect.right - vpRect.right - clamped * scrollable;
         viewport.scrollLeft += delta;
       } else {
         viewport.scrollLeft = 0;
-        const pad = clamped <= 0.01 ? 16 : 0;
-        const targetTop = viewport.scrollTop + (secRect.top - vpRect.top) - pad + clamped * secRect.height;
+        const scrollable = Math.max(0, secRect.height - viewport.clientHeight);
+        const pad = clamped <= 0.005 ? 12 : 0;
+        const targetTop = viewport.scrollTop + (secRect.top - vpRect.top) - pad + clamped * scrollable;
         viewport.scrollTop = Math.max(0, targetTop);
       }
       return;
@@ -429,24 +484,43 @@ async function hydrateFullBookChapter(bookId, chapterIndex, session) {
     );
     const bodyEl = sectionEl?.querySelector(".book-chapter-body");
     if (sectionEl && bodyEl && sectionEl.dataset.loaded !== "true") {
-      const vpRect = viewport.getBoundingClientRect();
-      const secRect = sectionEl.getBoundingClientRect();
+      const activeIdx = state.currentChapter?.chapter_index;
       const vertical = state.settings.reading_mode === "vertical";
-      const isBeforeViewport = vertical
-        ? secRect.left >= vpRect.right - 8
-        : secRect.bottom <= vpRect.top + 8;
-      const prevH = viewport.scrollHeight;
-      const prevW = viewport.scrollWidth;
+      const vpRect = viewport.getBoundingClientRect();
+      let anchorEl = null;
+      let anchorBefore = null;
+      if (activeIdx != null && activeIdx !== chapterIndex) {
+        const activeSec = contentEl.querySelector(
+          `.book-chapter-section[data-chapter-index="${activeIdx}"]`
+        );
+        if (activeSec) {
+          anchorEl =
+            [...activeSec.querySelectorAll(".sent")].find((el) => {
+              const r = el.getBoundingClientRect();
+              return vertical ? r.left <= vpRect.right - 4 : r.bottom >= vpRect.top + 4;
+            }) || activeSec;
+          anchorBefore = anchorEl.getBoundingClientRect();
+        }
+      }
 
       bodyEl.innerHTML = chapter.html || "";
       sectionEl.dataset.loaded = "true";
       applySectionHighlights(sectionEl, chapter);
 
-      if (isBeforeViewport) {
+      if (anchorEl && anchorBefore) {
+        const anchorAfter = anchorEl.getBoundingClientRect();
         if (vertical) {
-          viewport.scrollLeft -= viewport.scrollWidth - prevW;
+          const dx = anchorAfter.right - anchorBefore.right;
+          if (Math.abs(dx) > 0.5) {
+            suppressFullBookScrollTracking(250);
+            viewport.scrollLeft += dx;
+          }
         } else {
-          viewport.scrollTop += viewport.scrollHeight - prevH;
+          const dy = anchorAfter.top - anchorBefore.top;
+          if (Math.abs(dy) > 0.5) {
+            suppressFullBookScrollTracking(250);
+            viewport.scrollTop += dy;
+          }
         }
       }
     }
@@ -463,10 +537,8 @@ async function hydrateFullBookChapter(bookId, chapterIndex, session) {
 
 async function startFullBookBackgroundHydration(bookId, centerIdx, totalCount, session) {
   const order = [];
-  for (let d = 1; d < totalCount; d++) {
-    if (centerIdx + d < totalCount) order.push(centerIdx + d);
-    if (centerIdx - d >= 0) order.push(centerIdx - d);
-  }
+  for (let i = centerIdx + 1; i < totalCount; i++) order.push(i);
+  for (let i = centerIdx - 1; i >= 0; i--) order.push(i);
   for (const chIdx of order) {
     if (session !== fullBookSessionNonce) return;
     if (!fullBookLoadedChapters.has(chIdx)) {
@@ -501,6 +573,7 @@ async function setActiveFullBookChapter(chapterIndex) {
 
 function detectActiveFullBookChapter() {
   if (!isFullBookMode() || readerView.hidden || !state.currentBook) return;
+  if (Date.now() < suppressFullBookScrollUntil) return;
   const sections = [...contentEl.querySelectorAll(".book-chapter-section")];
   if (!sections.length) return;
   const vpRect = viewport.getBoundingClientRect();
@@ -534,8 +607,14 @@ function detectActiveFullBookChapter() {
   }
 }
 
-async function openFullBook(bookId, targetChapterIndex = 0, restoreScrollRatio = 0) {
+async function openFullBook(
+  bookId,
+  targetChapterIndex = 0,
+  restoreScrollRatio = 0,
+  anchorSent = null
+) {
   teardownFullBookState();
+  suppressFullBookScrollTracking(650);
   const session = fullBookSessionNonce;
   const chapters = state.currentBook?.chapters || [];
   const total = Math.max(1, chapters.length);
@@ -588,31 +667,44 @@ async function openFullBook(bookId, targetChapterIndex = 0, restoreScrollRatio =
   updateNavControls();
   if (onChapterOpenedCb) onChapterOpenedCb();
 
+  const applyInitialPosition = () => {
+    suppressFullBookScrollTracking(450);
+    if (!(anchorSent && scrollToAnchorSentence(anchorSent, clampedIdx))) {
+      setScrollRatio(restoreScrollRatio, clampedIdx);
+    }
+  };
+  applyInitialPosition();
+
   requestAnimationFrame(() => {
-    setScrollRatio(restoreScrollRatio);
+    if (session !== fullBookSessionNonce) return;
+    applyInitialPosition();
+    fullBookObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const chIdx = Number(entry.target.dataset.chapterIndex);
+          if (!Number.isNaN(chIdx)) {
+            hydrateFullBookChapter(bookId, chIdx, session);
+          }
+        }
+      },
+      { root: viewport, rootMargin: "1600px 0px" }
+    );
+    for (const s of sections) {
+      fullBookObserver.observe(s);
+    }
+    startFullBookBackgroundHydration(bookId, clampedIdx, total, session);
   });
   lastProgressSavedMs = Date.now();
   await flushProgress(false);
-
-  fullBookObserver = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        const chIdx = Number(entry.target.dataset.chapterIndex);
-        if (!Number.isNaN(chIdx)) {
-          hydrateFullBookChapter(bookId, chIdx, session);
-        }
-      }
-    },
-    { root: viewport, rootMargin: "1200px 0px" }
-  );
-  for (const s of sections) {
-    fullBookObserver.observe(s);
-  }
-  startFullBookBackgroundHydration(bookId, clampedIdx, total, session);
 }
 
-export async function openChapter(bookId, chapterIndex, restoreScrollRatio = 0) {
+export async function openChapter(
+  bookId,
+  chapterIndex,
+  restoreScrollRatio = 0,
+  anchorSent = null
+) {
   closeLookup();
   hideSelectionTooltip();
 
@@ -621,16 +713,22 @@ export async function openChapter(bookId, chapterIndex, restoreScrollRatio = 0) 
       `.book-chapter-section[data-chapter-index="${chapterIndex}"]`
     );
     if (contentEl.dataset.fullBookId === String(bookId) && existingSection) {
+      suppressFullBookScrollTracking(600);
       await hydrateFullBookChapter(bookId, chapterIndex, fullBookSessionNonce);
       await setActiveFullBookChapter(chapterIndex);
-      requestAnimationFrame(() => {
-        setScrollRatio(restoreScrollRatio);
-      });
+      const applyJumpPosition = () => {
+        suppressFullBookScrollTracking(400);
+        if (!(anchorSent && scrollToAnchorSentence(anchorSent, chapterIndex))) {
+          setScrollRatio(restoreScrollRatio, chapterIndex);
+        }
+      };
+      applyJumpPosition();
+      requestAnimationFrame(applyJumpPosition);
       lastProgressSavedMs = Date.now();
       await flushProgress(false);
       return;
     }
-    await openFullBook(bookId, chapterIndex, restoreScrollRatio);
+    await openFullBook(bookId, chapterIndex, restoreScrollRatio, anchorSent);
     return;
   }
 
@@ -798,26 +896,34 @@ export function initReader({
     const idx = parseInt(chapterSelect.value, 10);
     if (!Number.isNaN(idx)) {
       openChapter(state.currentBook.id, idx, 0);
+      chapterSelect.blur();
     }
   });
 
   btnWriting.addEventListener("click", async () => {
+    const chapIdx = state.currentChapter?.chapter_index ?? 0;
+    const anchorSent = findVisibleAnchorSentence(chapIdx);
     const ratio = getScrollRatio();
     const nextMode = state.settings.reading_mode === "vertical" ? "horizontal" : "vertical";
     await persistVisualPref({ reading_mode: nextMode });
-    requestAnimationFrame(() => setScrollRatio(ratio));
+    requestAnimationFrame(() => {
+      if (!(anchorSent && scrollToAnchorSentence(anchorSent, chapIdx))) {
+        setScrollRatio(ratio, chapIdx);
+      }
+    });
   });
 
   btnBookView?.addEventListener("click", async () => {
     const bookId = state.currentBook?.id;
     const chapIdx = state.currentChapter?.chapter_index ?? 0;
+    const anchorSent = findVisibleAnchorSentence(chapIdx);
     const ratio = getScrollRatio();
     const nextView = isFullBookMode() ? "chapter" : "full";
     await persistVisualPref({ novel_view_mode: nextView });
     if (bookId != null) {
       teardownFullBookState();
       delete contentEl.dataset.fullBookId;
-      await openChapter(bookId, chapIdx, ratio);
+      await openChapter(bookId, chapIdx, ratio, anchorSent);
     }
   });
 

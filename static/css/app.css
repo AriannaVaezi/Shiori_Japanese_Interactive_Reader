@@ -468,6 +468,7 @@ html, body {
   min-width: 0;
   min-height: 0;
   overscroll-behavior-y: contain;
+  overflow-anchor: none;
 }
 
 .reader-viewport.mode-horizontal {
