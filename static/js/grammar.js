@@ -48,7 +48,12 @@ function updateCountsAndSentenceMarks() {
   }
 
   const activeSentIds = new Set(state.grammarThreads.map((t) => t.sent_id));
+  const curChap = state.currentChapter?.chapter_index;
   document.querySelectorAll(".sent").forEach((el) => {
+    const sec = el.closest?.(".book-chapter-section");
+    if (sec && curChap != null && Number(sec.dataset.chapterIndex) !== Number(curChap)) {
+      return;
+    }
     el.classList.toggle("has-grammar", activeSentIds.has(el.dataset.sentId));
   });
   document.querySelectorAll(".manga-ocr-box").forEach((el) => {
@@ -273,15 +278,20 @@ export async function openGrammarForSentence({
   targetText = "",
   autoAsk = true,
   mode = "grammar",
+  chapterIndex = null,
 }) {
   const bookId = state.currentBook?.id;
-  const chapterIndex = state.currentChapter?.chapter_index;
-  if (bookId == null || chapterIndex == null) return;
+  const resolvedChapterIndex =
+    chapterIndex != null ? Number(chapterIndex) : state.currentChapter?.chapter_index;
+  if (bookId == null || resolvedChapterIndex == null) return;
 
   const normMode = mode === "translate" ? "translate" : "grammar";
   const cleanTarget = (targetText || "").trim();
   const existing = state.grammarThreads.find(
-    (t) => t.sent_id === sentId && t.target_text === cleanTarget
+    (t) =>
+      t.chapter_index === resolvedChapterIndex &&
+      t.sent_id === sentId &&
+      t.target_text === cleanTarget
   );
 
   if (existing && existing.messages?.length) {
@@ -303,7 +313,7 @@ export async function openGrammarForSentence({
 
   activeContext = {
     bookId,
-    chapterIndex,
+    chapterIndex: resolvedChapterIndex,
     sentId,
     targetText: cleanTarget,
     sentenceText,

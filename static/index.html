@@ -50,6 +50,7 @@
 
   <!-- Reader View -->
   <div id="reader-view" class="view" hidden>
+    <div id="reader-fs-hover-zone" class="reader-fs-hover-zone" aria-hidden="true"></div>
     <header class="reader-bar">
       <div class="reader-bar-left">
         <button id="btn-back-library" class="btn btn-ghost" type="button" title="Back to Library">← Library</button>
@@ -64,6 +65,7 @@
 
       <div class="reader-bar-right">
         <button id="btn-toggle-writing" class="btn btn-pill" type="button" title="Toggle Horizontal / Vertical layout">横 Horizontal</button>
+        <button id="btn-toggle-book-view" class="btn btn-pill" type="button" title="Toggle Single Chapter / Full Book view">View: Chapter</button>
         <button id="btn-cycle-furigana" class="btn btn-pill" type="button" title="Cycle Furigana mode">振り仮名: All</button>
         <div class="font-controls">
           <button id="btn-font-down" class="btn btn-icon" type="button" title="Smaller text">A-</button>
@@ -87,6 +89,7 @@
           文法 Notes <span id="grammar-count-badge" class="badge" hidden>0</span>
         </button>
         <button id="btn-open-settings-reader" class="btn btn-icon" type="button" title="Settings">⚙</button>
+        <button id="btn-reader-fullscreen" class="btn btn-pill" type="button" title="Toggle Fullscreen (F)">⛶ Fullscreen</button>
       </div>
     </header>
 

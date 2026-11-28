@@ -232,6 +232,11 @@ export async function openWordLookup(tokenEl) {
   activeTokenEl.classList.add("active");
 
   const sentEl = tokenEl.closest(".sent");
+  const sectionEl = tokenEl.closest(".book-chapter-section");
+  const chapterIndex =
+    sectionEl?.dataset.chapterIndex != null
+      ? Number(sectionEl.dataset.chapterIndex)
+      : state.currentChapter?.chapter_index ?? null;
   const lemma = tokenEl.dataset.lemma || tokenEl.textContent.trim();
   const normForm = tokenEl.dataset.norm || lemma;
   const surface = tokenEl.dataset.surface || tokenEl.textContent.trim();
@@ -250,7 +255,7 @@ export async function openWordLookup(tokenEl) {
     sentId,
     sentenceText,
     bookId: state.currentBook?.id ?? null,
-    chapterIndex: state.currentChapter?.chapter_index ?? null,
+    chapterIndex,
     anchorRect,
   };
 
@@ -275,7 +280,13 @@ export async function openWordLookup(tokenEl) {
   await fetchJJ(false);
 }
 
-export async function openSelectionLookup({ text, sentId = null, sentenceText = "", anchorRect }) {
+export async function openSelectionLookup({
+  text,
+  sentId = null,
+  sentenceText = "",
+  anchorRect,
+  chapterIndex = null,
+}) {
   const cleanText = (text || "").trim();
   if (!cleanText) return;
   clearActiveToken();
@@ -289,7 +300,7 @@ export async function openSelectionLookup({ text, sentId = null, sentenceText = 
     sentId,
     sentenceText,
     bookId: state.currentBook?.id ?? null,
-    chapterIndex: state.currentChapter?.chapter_index ?? null,
+    chapterIndex: chapterIndex ?? state.currentChapter?.chapter_index ?? null,
     anchorRect,
   };
 
@@ -357,10 +368,10 @@ export function initLookup({ onAskGrammar, onSaveNote, onLookupLogged }) {
 
   btnAskGrammar.addEventListener("click", () => {
     if (!currentLookup || !onAskGrammarCb) return;
-    const { sentId, sentenceText, surface } = currentLookup;
+    const { sentId, sentenceText, surface, chapterIndex } = currentLookup;
     closeLookup();
     if (sentId) {
-      onAskGrammarCb({ sentId, sentenceText, targetText: surface });
+      onAskGrammarCb({ sentId, sentenceText, targetText: surface, chapterIndex });
     }
   });
 

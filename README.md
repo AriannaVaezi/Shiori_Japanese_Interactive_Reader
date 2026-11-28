@@ -11,7 +11,8 @@ A local web app for learning Japanese by reading your own EPUB books and EPUB/CB
 - **Spine & Heading Chapter Grouping:** Works cleanly even on EPUBs whose `toc.ncx` only lists cover and colophon by grouping OPF `<spine>` XHTML files around logical chapter headings while preserving interleaved illustrations.
 - **`<ruby>`-Aware `SudachiPy` Tokenization (Mode C):** Preserves multi-character `<rb>/<rt>` furigana and okurigana inside clickable word spans (lemmatized to dictionary forms for conjugated verbs/adjectives) and segments text into trackable sentences.
 - **Reader Controls:**
-  - **Horizontal / Vertical Layout:** Horizontal reading by default, with a one-click toggle to `vertical-rl` (including mouse-wheel vertical-to-horizontal scroll mapping).
+  - **Horizontal / Vertical Layout & Single Chapter / Full Book View:** Horizontal reading by default, with one-click toggles to `vertical-rl` (including mouse-wheel vertical-to-horizontal scroll mapping) and **`View: Chapter` / `View: Full Book`** continuous whole-work reading.
+  - **Fullscreen (`F`):** Hide the toolbar and footer cleanly for distraction-free reading (hover or click/tap the top edge to summon the toolbar).
   - **4 Progressive Furigana Modes:** Cycle `All` → `Trouble` (shows furigana only on words on your Trouble Radar or on hover) → `Hover` → `Off`.
   - **Themes & Typography:** `Paper`, `Sepia`, and `Dark` themes, adjustable font size (`A-` / `A+`), **`Marks: Shown / Hidden`** (`H`) clean-view toggle (hides note highlights, grammar marks, and trouble underlines without deleting saved data), and automatic scroll-position + active-reading-time persistence per book.
 
@@ -62,7 +63,7 @@ Trigger a 10-question round from **Clear Chapter Quiz (10 Qs)** at the end of a 
 **3-Stage Cool-Down Spacing (No Backlog):** Stage `0` trouble items fade their automatic `Trouble`-mode furigana once recalled correctly and advance to Stage `1` (`20h` cool-down), then Stage `2` (`72h` cool-down), and finally retire at Stage `3`. Incorrect answers reset an item back to Stage `0`. Each 10-question round prioritizes up to 5 cooled-down aged items alongside fresh trouble words and skips items still inside their cool-down window—so you get real spacing without an accumulating due queue.
 
 ### Keyboard Shortcuts
-- **Novels:** `[` / `]` for Previous / Next chapter, `H` to hide/show highlights, note tints, and grammar marks
+- **Novels:** `[` / `]` for Previous / Next chapter, `F` for Fullscreen, `H` to hide/show highlights, note tints, and grammar marks
 - **Manga:** `←` or `Space` (Next page RTL), `→` (Previous page RTL), `F` (Fullscreen), `V` (Cycle 2-Page Spread / 1-Page Horizontal / 1-Page Vertical), `S` (Cover Solo / Paired), `H` (Hide/show highlights, notes & OCR boxes), `P` (Screenshot page/spread to PNG), `C` (Select Area OCR; or hold `Shift + Drag`)
 - **Quizzes:** `1`–`4` for multiple-choice answers, `Enter` to advance after feedback (or send in Grammar Chat; `Shift+Enter` for newline)
 - **Global:** `Escape` to close open popovers, inspect bars, drawers, or modals

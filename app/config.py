@@ -34,6 +34,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "manga_spread_offset": "1",
     "manga_ocr_overlay": "hover",
     "hide_annotations": "false",
+    "novel_view_mode": "chapter",
 }
 
 ALLOWED_SETTING_KEYS = set(DEFAULT_SETTINGS.keys())

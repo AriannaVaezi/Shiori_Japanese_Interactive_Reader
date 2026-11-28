@@ -541,6 +541,92 @@ html, body {
   border-radius: 4px;
 }
 
+/* Full-Book Continuous Chapter Sections */
+.book-chapter-section {
+  display: block;
+}
+
+.book-chapter-divider {
+  border-top: 1px solid var(--border);
+  margin: 3.2em 0 1.8em;
+  padding-top: 1.1em;
+  text-align: center;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  color: var(--text-muted);
+  letter-spacing: 0.06em;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.reader-viewport.mode-vertical .book-chapter-divider {
+  border-top: none;
+  border-right: 1px solid var(--border);
+  margin: 0 2.4em 0 1.4em;
+  padding: 0 0.9em 0 0;
+}
+
+.book-chapter-placeholder {
+  min-height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+/* Novel Reader Fullscreen Mode */
+.reader-fs-hover-zone {
+  display: none;
+}
+
+html.reader-fullscreen #reader-view {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  background: var(--bg);
+  z-index: 15;
+}
+
+html.reader-fullscreen .reader-fs-hover-zone {
+  display: block;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 44px;
+  cursor: pointer;
+  z-index: 34;
+}
+
+html.reader-fullscreen #reader-view .reader-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 35;
+  transform: translateY(-105%);
+  transition: transform 0.18s ease;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
+}
+
+html.reader-fullscreen .reader-fs-hover-zone:hover + .reader-bar,
+html.reader-fullscreen #reader-view .reader-bar:hover,
+html.reader-fullscreen #reader-view .reader-bar:focus-within,
+html.reader-fullscreen.reader-fs-bars-open #reader-view .reader-bar {
+  transform: translateY(0);
+}
+
+html.reader-fullscreen #reader-workspace {
+  height: 100dvh;
+}
+
+html.reader-fullscreen .chapter-footer {
+  display: none;
+}
+
 /* Furigana Modes */
 ruby rt {
   font-size: 0.52em;

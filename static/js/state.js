@@ -23,6 +23,7 @@ export const state = {
     manga_spread_offset: "1",
     manga_ocr_overlay: "hover",
     hide_annotations: "false",
+    novel_view_mode: "chapter",
   },
   books: [],
   currentBook: null,

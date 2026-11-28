@@ -1141,7 +1141,11 @@ export async function openManga(bookId, startPage = null) {
   closeGrammarDrawer();
   hideShotPopover();
   closeMangaTextBar();
-  document.documentElement.classList.remove("mobile-chrome-hidden");
+  document.documentElement.classList.remove(
+    "mobile-chrome-hidden",
+    "reader-fullscreen",
+    "reader-fs-bars-open"
+  );
   setOcrStatus("");
 
   const detail = await api.getManga(bookId);
@@ -1272,7 +1276,11 @@ export async function closeMangaReader({ flush = true } = {}) {
   }
   resetMangaZoom();
   setFullscreenBarsOpen(false);
-  document.documentElement.classList.remove("mobile-chrome-hidden");
+  document.documentElement.classList.remove(
+    "mobile-chrome-hidden",
+    "reader-fullscreen",
+    "reader-fs-bars-open"
+  );
   hideShotPopover();
   closeMangaTextBar();
   closeGrammarDrawer();
@@ -1810,7 +1818,11 @@ export function initManga({
         return;
       }
       if (document.documentElement.classList.contains("mobile-chrome-hidden")) {
-        document.documentElement.classList.remove("mobile-chrome-hidden");
+        document.documentElement.classList.remove(
+    "mobile-chrome-hidden",
+    "reader-fullscreen",
+    "reader-fs-bars-open"
+  );
         requestAnimationFrame(layoutVisiblePages);
         return;
       }

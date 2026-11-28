@@ -162,6 +162,8 @@ export function showLibraryView() {
   document.documentElement.classList.remove(
     "manga-fullscreen",
     "manga-fs-bars-open",
+    "reader-fullscreen",
+    "reader-fs-bars-open",
     "mobile-chrome-hidden",
     "sel-tooltip-docked"
   );

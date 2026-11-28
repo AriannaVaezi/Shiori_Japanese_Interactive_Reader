@@ -2783,6 +2783,48 @@ def test_mobile_manga_toolbar_scrubber_timer_and_refresh_restore(temp_env):
         assert "manga-fs-hover-zone" in manga_js
 
 
+def test_novel_full_book_view_and_fullscreen_mode(temp_env):
+    with TestClient(app) as client:
+        # 1) novel_view_mode setting defaults to 'chapter' and persists 'full'
+        s0 = client.get("/api/settings")
+        assert s0.status_code == 200
+        assert s0.json()["novel_view_mode"] == "chapter"
+
+        s1 = client.put("/api/settings", json={"novel_view_mode": "full"})
+        assert s1.status_code == 200
+        assert s1.json()["novel_view_mode"] == "full"
+
+        # 2) HTML & CSS controls for Full Book view and Novel Fullscreen mode
+        html = client.get("/").text
+        assert 'id="btn-toggle-book-view"' in html
+        assert 'id="btn-reader-fullscreen"' in html
+        assert 'id="reader-fs-hover-zone"' in html
+
+        css = client.get("/static/css/app.css").text
+        assert "html.reader-fullscreen" in css
+        assert "html.reader-fullscreen.reader-fs-bars-open" in css
+        assert ".reader-fs-hover-zone" in css
+        assert ".book-chapter-section" in css
+        assert ".book-chapter-divider" in css
+
+        # 3) JS logic for progressive full-book hydration, chapter-accurate lookup/grammar, and fullscreen toggle
+        reader_js = client.get("/static/js/reader.js").text
+        assert "openFullBook" in reader_js
+        assert "hydrateFullBookChapter" in reader_js
+        assert "toggleReaderFullscreen" in reader_js
+        assert "reader-fs-bars-open" in reader_js
+        assert "resolveChapterIndexFromNode" in reader_js
+
+        lookup_js = client.get("/static/js/lookup.js").text
+        assert ".book-chapter-section" in lookup_js
+        assert "chapterIndex" in lookup_js
+
+        grammar_js = client.get("/static/js/grammar.js").text
+        assert ".book-chapter-section" in grammar_js
+        assert "resolvedChapterIndex" in grammar_js
+
+
+
 
 
 

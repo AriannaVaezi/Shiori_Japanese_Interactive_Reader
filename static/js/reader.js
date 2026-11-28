@@ -33,12 +33,15 @@ const footerNav = document.getElementById("chapter-footer");
 const footerLabel = document.getElementById("footer-chap-label");
 
 const btnWriting = document.getElementById("btn-toggle-writing");
+const btnBookView = document.getElementById("btn-toggle-book-view");
 const btnFurigana = document.getElementById("btn-cycle-furigana");
 const btnFontDown = document.getElementById("btn-font-down");
 const btnFontUp = document.getElementById("btn-font-up");
 const btnTheme = document.getElementById("btn-cycle-theme");
 const btnHighlights = document.getElementById("btn-toggle-highlights");
 const btnMangaMarks = document.getElementById("btn-manga-hide-marks");
+const btnReaderFullscreen = document.getElementById("btn-reader-fullscreen");
+const readerFsHoverZone = document.getElementById("reader-fs-hover-zone");
 
 const viewport = document.getElementById("reader-viewport");
 const contentEl = document.getElementById("reader-content");
@@ -61,6 +64,13 @@ let saveScrollTimer = null;
 let lastProgressSavedMs = Date.now();
 let suppressSelectionClickUntil = 0;
 
+let pseudoReaderFullscreen = false;
+let fullBookSessionNonce = 0;
+let fullBookObserver = null;
+let fullBookScrollRaf = null;
+const fullBookLoadedChapters = new Map();
+const fullBookLoadingChapters = new Map();
+
 const FURIGANA_MODES = ["all", "trouble", "hover", "off"];
 const FURIGANA_LABELS = {
   all: "振り仮名: All",
@@ -71,6 +81,65 @@ const FURIGANA_LABELS = {
 const THEME_MODES = ["paper", "sepia", "dark"];
 const THEME_LABELS = { paper: "Paper", sepia: "Sepia", dark: "Dark" };
 
+function isFullBookMode() {
+  return state.settings.novel_view_mode === "full";
+}
+
+function resolveChapterIndexFromNode(node) {
+  const sec = node?.closest?.(".book-chapter-section");
+  if (sec?.dataset.chapterIndex != null) {
+    return Number(sec.dataset.chapterIndex);
+  }
+  return state.currentChapter?.chapter_index ?? null;
+}
+
+function isReaderFullscreenActive() {
+  return (Boolean(document.fullscreenElement) || pseudoReaderFullscreen) && !readerView.hidden;
+}
+
+function setReaderFullscreenBarsOpen(open) {
+  document.documentElement.classList.toggle("reader-fs-bars-open", Boolean(open));
+}
+
+function syncReaderFullscreenUi() {
+  const active = isReaderFullscreenActive();
+  document.documentElement.classList.toggle("reader-fullscreen", active);
+  if (!active) {
+    setReaderFullscreenBarsOpen(false);
+  }
+  if (btnReaderFullscreen) {
+    btnReaderFullscreen.textContent = active ? "⛶ Exit Full" : "⛶ Fullscreen";
+  }
+}
+
+export async function toggleReaderFullscreen(forceState = null) {
+  if (readerView.hidden) return;
+  const wantFullscreen = forceState != null ? Boolean(forceState) : !isReaderFullscreenActive();
+
+  if (wantFullscreen) {
+    if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+      try {
+        await document.documentElement.requestFullscreen();
+        pseudoReaderFullscreen = false;
+      } catch {
+        pseudoReaderFullscreen = true;
+      }
+    } else {
+      pseudoReaderFullscreen = true;
+    }
+  } else {
+    pseudoReaderFullscreen = false;
+    if (document.fullscreenElement && document.exitFullscreen) {
+      try {
+        await document.exitFullscreen();
+      } catch {
+        // ignore exit error
+      }
+    }
+  }
+  syncReaderFullscreenUi();
+}
+
 export function applyVisualSettings() {
   const s = state.settings;
   const theme = THEME_MODES.includes(s.theme) ? s.theme : "paper";
@@ -78,6 +147,7 @@ export function applyVisualSettings() {
   const writing = s.reading_mode === "vertical" ? "vertical" : "horizontal";
   const fontSize = Math.max(14, Math.min(32, parseInt(s.font_size || "20", 10) || 20));
   const hideMarks = String(s.hide_annotations || "false") === "true";
+  const fullBook = isFullBookMode();
 
   document.documentElement.dataset.theme = theme;
   document.documentElement.dataset.furigana = furi;
@@ -88,6 +158,10 @@ export function applyVisualSettings() {
   viewport.classList.toggle("mode-horizontal", writing !== "vertical");
 
   btnWriting.textContent = writing === "vertical" ? "縦 Vertical" : "横 Horizontal";
+  if (btnBookView) {
+    btnBookView.textContent = fullBook ? "View: Full Book" : "View: Chapter";
+    btnBookView.classList.toggle("btn-primary", fullBook);
+  }
   btnFurigana.textContent = FURIGANA_LABELS[furi];
   btnTheme.textContent = THEME_LABELS[theme];
   const marksLabel = hideMarks ? "Marks: Hidden" : "Marks: Shown";
@@ -102,6 +176,21 @@ export function applyVisualSettings() {
 }
 
 function getScrollRatio() {
+  if (isFullBookMode() && state.currentChapter) {
+    const sec = contentEl.querySelector(
+      `.book-chapter-section[data-chapter-index="${state.currentChapter.chapter_index}"]`
+    );
+    if (sec) {
+      const vpRect = viewport.getBoundingClientRect();
+      const secRect = sec.getBoundingClientRect();
+      if (state.settings.reading_mode === "vertical") {
+        const len = Math.max(1, secRect.width);
+        return Math.min(1, Math.max(0, (secRect.right - vpRect.right) / len));
+      }
+      const len = Math.max(1, secRect.height);
+      return Math.min(1, Math.max(0, (vpRect.top - secRect.top) / len));
+    }
+  }
   if (state.settings.reading_mode === "vertical") {
     const maxScroll = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
     if (maxScroll <= 0) return 0;
@@ -114,6 +203,26 @@ function getScrollRatio() {
 
 function setScrollRatio(ratio) {
   const clamped = Math.min(1, Math.max(0, Number(ratio) || 0));
+  if (isFullBookMode() && state.currentChapter) {
+    const sec = contentEl.querySelector(
+      `.book-chapter-section[data-chapter-index="${state.currentChapter.chapter_index}"]`
+    );
+    if (sec) {
+      const vpRect = viewport.getBoundingClientRect();
+      const secRect = sec.getBoundingClientRect();
+      if (state.settings.reading_mode === "vertical") {
+        viewport.scrollTop = 0;
+        const delta = secRect.right - vpRect.right - clamped * Math.max(0, secRect.width);
+        viewport.scrollLeft += delta;
+      } else {
+        viewport.scrollLeft = 0;
+        const pad = clamped <= 0.01 ? 16 : 0;
+        const targetTop = viewport.scrollTop + (secRect.top - vpRect.top) - pad + clamped * secRect.height;
+        viewport.scrollTop = Math.max(0, targetTop);
+      }
+      return;
+    }
+  }
   if (state.settings.reading_mode === "vertical") {
     const maxScroll = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
     viewport.scrollTop = 0;
@@ -165,24 +274,24 @@ function isTouchOrNarrowViewport() {
   return window.matchMedia?.("(pointer: coarse)")?.matches || window.innerWidth <= 768;
 }
 
-function applyTokenHighlights(troubleKeys, stickyKeys) {
+function applyTokenHighlights(troubleKeys, stickyKeys, targetRoot = contentEl) {
   const troubleSet = new Set(troubleKeys || []);
   const stickySet = new Set(stickyKeys || []);
-  contentEl.querySelectorAll(".tok").forEach((el) => {
+  targetRoot.querySelectorAll(".tok").forEach((el) => {
     const key = `${el.dataset.lemma || ""}|${el.dataset.reading || ""}`;
     el.classList.toggle("trouble-word", troubleSet.has(key));
     el.classList.toggle("sticky-word", stickySet.has(key));
   });
 }
 
-function applyChapterNoteHighlights(notes) {
-  unwrapUserHighlights(contentEl);
-  contentEl.querySelectorAll(".sent").forEach((el) => {
+function applyChapterNoteHighlights(notes, targetRoot = contentEl) {
+  unwrapUserHighlights(targetRoot);
+  targetRoot.querySelectorAll(".sent").forEach((el) => {
     el.classList.remove("has-note", ...HIGHLIGHT_COLORS.map((c) => `hl-${c}`));
     delete el.dataset.noteId;
   });
 
-  const sentList = [...contentEl.querySelectorAll(".sent")];
+  const sentList = [...targetRoot.querySelectorAll(".sent")];
   for (const note of notes || []) {
     const color = HIGHLIGHT_COLORS.includes(note.color) ? note.color : "";
     if (!color) continue;
@@ -192,7 +301,7 @@ function applyChapterNoteHighlights(notes) {
 
     const wrapped =
       note.quote_text &&
-      applyQuoteHighlightToElements([contentEl], note.quote_text, {
+      applyQuoteHighlightToElements([targetRoot], note.quote_text, {
         color,
         noteId: note.id,
         anchorEl: sentEl,
@@ -208,6 +317,39 @@ function applyChapterNoteHighlights(notes) {
 export async function refreshChapterHighlights() {
   if (!state.currentBook || !state.currentChapter || readerView.hidden) return;
   try {
+    if (isFullBookMode()) {
+      const [troubleRes, notesRes] = await Promise.all([
+        api.getTrouble({
+          bookId: state.currentBook.id,
+          includeRetired: false,
+          limit: 300,
+        }),
+        api.listNotes({
+          bookId: state.currentBook.id,
+          limit: 500,
+        }),
+      ]);
+      const active = troubleRes.items || [];
+      const troubleKeys = active
+        .filter((i) => i.item_type === "word" && (i.memory_stage || 0) === 0)
+        .map((i) => i.item_key);
+      const stickyKeys = active
+        .filter((i) => i.item_type === "word" && i.trouble_score >= 3.0)
+        .map((i) => i.item_key);
+      const notesByChap = new Map();
+      for (const note of [...(notesRes.notes || [])].reverse()) {
+        const ch = Number(note.chapter_index);
+        if (!notesByChap.has(ch)) notesByChap.set(ch, []);
+        notesByChap.get(ch).push(note);
+      }
+      contentEl.querySelectorAll(".book-chapter-section[data-loaded='true']").forEach((sec) => {
+        const ch = Number(sec.dataset.chapterIndex);
+        applyTokenHighlights(troubleKeys, stickyKeys, sec);
+        applyChapterNoteHighlights(notesByChap.get(ch) || [], sec);
+      });
+      return;
+    }
+
     const [troubleRes, notesRes] = await Promise.all([
       api.getTrouble({
         bookId: state.currentBook.id,
@@ -247,10 +389,253 @@ function updateNavControls() {
   footerNav.hidden = false;
 }
 
+function teardownFullBookState() {
+  fullBookSessionNonce += 1;
+  fullBookObserver?.disconnect();
+  fullBookObserver = null;
+  if (fullBookScrollRaf) {
+    cancelAnimationFrame(fullBookScrollRaf);
+    fullBookScrollRaf = null;
+  }
+  fullBookLoadedChapters.clear();
+  fullBookLoadingChapters.clear();
+}
+
+function applySectionHighlights(sectionEl, chapter) {
+  applyTokenHighlights(chapter.trouble_keys || [], chapter.sticky_keys || [], sectionEl);
+  applyChapterNoteHighlights(chapter.chapter_notes || [], sectionEl);
+  const gIds = new Set(chapter.grammar_sent_ids || []);
+  sectionEl.querySelectorAll(".sent").forEach((el) => {
+    el.classList.toggle("has-grammar", gIds.has(el.dataset.sentId));
+  });
+}
+
+async function hydrateFullBookChapter(bookId, chapterIndex, session) {
+  if (session !== fullBookSessionNonce) return null;
+  if (fullBookLoadedChapters.has(chapterIndex)) {
+    return fullBookLoadedChapters.get(chapterIndex);
+  }
+  if (fullBookLoadingChapters.has(chapterIndex)) {
+    return fullBookLoadingChapters.get(chapterIndex);
+  }
+
+  const prom = (async () => {
+    const chapter = await api.getChapter(bookId, chapterIndex);
+    if (session !== fullBookSessionNonce) return null;
+    fullBookLoadedChapters.set(chapterIndex, chapter);
+
+    const sectionEl = contentEl.querySelector(
+      `.book-chapter-section[data-chapter-index="${chapterIndex}"]`
+    );
+    const bodyEl = sectionEl?.querySelector(".book-chapter-body");
+    if (sectionEl && bodyEl && sectionEl.dataset.loaded !== "true") {
+      const vpRect = viewport.getBoundingClientRect();
+      const secRect = sectionEl.getBoundingClientRect();
+      const vertical = state.settings.reading_mode === "vertical";
+      const isBeforeViewport = vertical
+        ? secRect.left >= vpRect.right - 8
+        : secRect.bottom <= vpRect.top + 8;
+      const prevH = viewport.scrollHeight;
+      const prevW = viewport.scrollWidth;
+
+      bodyEl.innerHTML = chapter.html || "";
+      sectionEl.dataset.loaded = "true";
+      applySectionHighlights(sectionEl, chapter);
+
+      if (isBeforeViewport) {
+        if (vertical) {
+          viewport.scrollLeft -= viewport.scrollWidth - prevW;
+        } else {
+          viewport.scrollTop += viewport.scrollHeight - prevH;
+        }
+      }
+    }
+    return chapter;
+  })()
+    .catch(() => null)
+    .finally(() => {
+      fullBookLoadingChapters.delete(chapterIndex);
+    });
+
+  fullBookLoadingChapters.set(chapterIndex, prom);
+  return prom;
+}
+
+async function startFullBookBackgroundHydration(bookId, centerIdx, totalCount, session) {
+  const order = [];
+  for (let d = 1; d < totalCount; d++) {
+    if (centerIdx + d < totalCount) order.push(centerIdx + d);
+    if (centerIdx - d >= 0) order.push(centerIdx - d);
+  }
+  for (const chIdx of order) {
+    if (session !== fullBookSessionNonce) return;
+    if (!fullBookLoadedChapters.has(chIdx)) {
+      await hydrateFullBookChapter(bookId, chIdx, session);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+}
+
+async function setActiveFullBookChapter(chapterIndex) {
+  if (!state.currentBook || !isFullBookMode()) return;
+  const bookId = state.currentBook.id;
+  const total = state.currentBook.chapters?.length || state.currentChapter?.total_chapters || 1;
+  const loaded = fullBookLoadedChapters.get(chapterIndex);
+  const meta = (state.currentBook.chapters || []).find((c) => c.chapter_index === chapterIndex);
+  const nextTitle = loaded?.title || meta?.title || `Section ${chapterIndex + 1}`;
+  const changed = !state.currentChapter || state.currentChapter.chapter_index !== chapterIndex;
+
+  state.currentChapter = loaded || {
+    book_id: bookId,
+    chapter_index: chapterIndex,
+    title: nextTitle,
+    total_chapters: total,
+  };
+  history.replaceState(null, "", `#book/${bookId}/${chapterIndex}`);
+  updateNavControls();
+  if (changed) {
+    await loadChapterGrammarThreads(bookId, chapterIndex);
+    if (onChapterOpenedCb) onChapterOpenedCb();
+  }
+}
+
+function detectActiveFullBookChapter() {
+  if (!isFullBookMode() || readerView.hidden || !state.currentBook) return;
+  const sections = [...contentEl.querySelectorAll(".book-chapter-section")];
+  if (!sections.length) return;
+  const vpRect = viewport.getBoundingClientRect();
+  const vertical = state.settings.reading_mode === "vertical";
+
+  let activeIdx = Number(sections[0].dataset.chapterIndex || 0);
+  if (vertical) {
+    const anchorX = vpRect.right - 80;
+    for (const sec of sections) {
+      const r = sec.getBoundingClientRect();
+      if (r.right >= anchorX) {
+        activeIdx = Number(sec.dataset.chapterIndex);
+      } else {
+        break;
+      }
+    }
+  } else {
+    const anchorY = vpRect.top + 80;
+    for (const sec of sections) {
+      const r = sec.getBoundingClientRect();
+      if (r.top <= anchorY) {
+        activeIdx = Number(sec.dataset.chapterIndex);
+      } else {
+        break;
+      }
+    }
+  }
+
+  if (!state.currentChapter || state.currentChapter.chapter_index !== activeIdx) {
+    setActiveFullBookChapter(activeIdx);
+  }
+}
+
+async function openFullBook(bookId, targetChapterIndex = 0, restoreScrollRatio = 0) {
+  teardownFullBookState();
+  const session = fullBookSessionNonce;
+  const chapters = state.currentBook?.chapters || [];
+  const total = Math.max(1, chapters.length);
+  const clampedIdx = Math.max(0, Math.min(total - 1, Number(targetChapterIndex) || 0));
+
+  contentEl.replaceChildren();
+  contentEl.dataset.fullBookId = String(bookId);
+  footerNav.hidden = true;
+
+  const sections = [];
+  for (let i = 0; i < total; i++) {
+    const chMeta = chapters[i] || { chapter_index: i, title: `Section ${i + 1}` };
+    const sec = document.createElement("section");
+    sec.className = "book-chapter-section";
+    sec.dataset.chapterIndex = String(chMeta.chapter_index);
+    sec.dataset.loaded = "false";
+
+    if (i > 0) {
+      const divider = document.createElement("div");
+      divider.className = "book-chapter-divider";
+      divider.textContent = `${chMeta.chapter_index + 1}. ${chMeta.title}`;
+      sec.appendChild(divider);
+    }
+
+    const body = document.createElement("div");
+    body.className = "book-chapter-body";
+    const ph = document.createElement("div");
+    ph.className = "book-chapter-placeholder";
+    ph.textContent = `Loading ${chMeta.title}…`;
+    body.appendChild(ph);
+    sec.appendChild(body);
+    contentEl.appendChild(sec);
+    sections.push(sec);
+  }
+
+  const chapter = await hydrateFullBookChapter(bookId, clampedIdx, session);
+  if (session !== fullBookSessionNonce) return;
+  if (!chapter) {
+    contentEl.replaceChildren();
+    const alert = document.createElement("div");
+    alert.className = "inline-alert";
+    alert.textContent = "Could not load book chapters.";
+    contentEl.appendChild(alert);
+    return;
+  }
+
+  state.currentChapter = chapter;
+  history.replaceState(null, "", `#book/${bookId}/${chapter.chapter_index}`);
+  await loadChapterGrammarThreads(bookId, clampedIdx);
+  updateNavControls();
+  if (onChapterOpenedCb) onChapterOpenedCb();
+
+  requestAnimationFrame(() => {
+    setScrollRatio(restoreScrollRatio);
+  });
+  lastProgressSavedMs = Date.now();
+  await flushProgress(false);
+
+  fullBookObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const chIdx = Number(entry.target.dataset.chapterIndex);
+        if (!Number.isNaN(chIdx)) {
+          hydrateFullBookChapter(bookId, chIdx, session);
+        }
+      }
+    },
+    { root: viewport, rootMargin: "1200px 0px" }
+  );
+  for (const s of sections) {
+    fullBookObserver.observe(s);
+  }
+  startFullBookBackgroundHydration(bookId, clampedIdx, total, session);
+}
+
 export async function openChapter(bookId, chapterIndex, restoreScrollRatio = 0) {
   closeLookup();
   hideSelectionTooltip();
 
+  if (isFullBookMode()) {
+    const existingSection = contentEl.querySelector(
+      `.book-chapter-section[data-chapter-index="${chapterIndex}"]`
+    );
+    if (contentEl.dataset.fullBookId === String(bookId) && existingSection) {
+      await hydrateFullBookChapter(bookId, chapterIndex, fullBookSessionNonce);
+      await setActiveFullBookChapter(chapterIndex);
+      requestAnimationFrame(() => {
+        setScrollRatio(restoreScrollRatio);
+      });
+      lastProgressSavedMs = Date.now();
+      await flushProgress(false);
+      return;
+    }
+    await openFullBook(bookId, chapterIndex, restoreScrollRatio);
+    return;
+  }
+
+  teardownFullBookState();
+  delete contentEl.dataset.fullBookId;
   contentEl.innerHTML = '<p class="loading-line">Loading chapter…</p>';
   footerNav.hidden = true;
 
@@ -290,6 +675,8 @@ export async function openBook(bookId, startChapter = 0, startScroll = 0) {
   if (book.media_type === "manga" && onOpenMangaCb) {
     return onOpenMangaCb(bookId, startChapter);
   }
+  teardownFullBookState();
+  delete contentEl.dataset.fullBookId;
   state.currentBook = book;
   state.sessionStartedAt = new Date().toISOString();
   bookTitleEl.textContent = book.title;
@@ -304,11 +691,12 @@ export async function openBook(bookId, startChapter = 0, startScroll = 0) {
 
   libraryView.hidden = true;
   if (mangaView) mangaView.hidden = true;
-  document.documentElement.classList.remove("manga-fullscreen");
+  document.documentElement.classList.remove("manga-fullscreen", "manga-fs-bars-open");
   dockGrammarDrawer(document.getElementById("reader-workspace"));
   readerView.hidden = false;
   closeGrammarDrawer();
   applyVisualSettings();
+  syncReaderFullscreenUi();
 
   await openChapter(bookId, startChapter, startScroll);
 }
@@ -386,11 +774,17 @@ export function initReader({
 
   btnBack.addEventListener("click", async () => {
     await flushProgress(true);
+    teardownFullBookState();
+    delete contentEl.dataset.fullBookId;
+    if (isReaderFullscreenActive()) {
+      await toggleReaderFullscreen(false);
+    }
     closeLookup();
     closeTimerPopover();
     closeGrammarDrawer();
     hideSelectionTooltip();
     readerView.hidden = true;
+    syncReaderFullscreenUi();
     if (onBackLibraryCb) onBackLibraryCb();
   });
 
@@ -412,6 +806,32 @@ export function initReader({
     const nextMode = state.settings.reading_mode === "vertical" ? "horizontal" : "vertical";
     await persistVisualPref({ reading_mode: nextMode });
     requestAnimationFrame(() => setScrollRatio(ratio));
+  });
+
+  btnBookView?.addEventListener("click", async () => {
+    const bookId = state.currentBook?.id;
+    const chapIdx = state.currentChapter?.chapter_index ?? 0;
+    const ratio = getScrollRatio();
+    const nextView = isFullBookMode() ? "chapter" : "full";
+    await persistVisualPref({ novel_view_mode: nextView });
+    if (bookId != null) {
+      teardownFullBookState();
+      delete contentEl.dataset.fullBookId;
+      await openChapter(bookId, chapIdx, ratio);
+    }
+  });
+
+  btnReaderFullscreen?.addEventListener("click", () => toggleReaderFullscreen());
+
+  readerFsHoverZone?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!isReaderFullscreenActive()) return;
+    setReaderFullscreenBarsOpen(!document.documentElement.classList.contains("reader-fs-bars-open"));
+  });
+
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement) pseudoReaderFullscreen = false;
+    syncReaderFullscreenUi();
   });
 
   btnFurigana.addEventListener("click", () => {
@@ -461,6 +881,7 @@ export function initReader({
           sentId,
           sentenceText: extractCleanText(sentEl),
           targetText: "",
+          chapterIndex: resolveChapterIndexFromNode(sentEl),
         });
       }
       return;
@@ -474,6 +895,19 @@ export function initReader({
     if (tokEl) {
       hideSelectionTooltip();
       openWordLookup(tokEl);
+    }
+  });
+
+  viewport.addEventListener("click", (e) => {
+    if (readerView.hidden || !isReaderFullscreenActive()) return;
+    if (e.target.closest?.(".tok, .sent-ask-btn, #selection-tooltip")) return;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim().length >= 1) return;
+    const rect = viewport.getBoundingClientRect();
+    if (e.clientY - rect.top <= 56) {
+      setReaderFullscreenBarsOpen(!document.documentElement.classList.contains("reader-fs-bars-open"));
+    } else if (document.documentElement.classList.contains("reader-fs-bars-open")) {
+      setReaderFullscreenBarsOpen(false);
     }
   });
 
@@ -560,6 +994,9 @@ export function initReader({
     };
     pendingSelection = {
       sentId: resolvedSentId,
+      chapterIndex: inReader
+        ? resolveChapterIndexFromNode(sentEl || startEl)
+        : state.currentChapter?.chapter_index ?? null,
       sentenceText: sentenceContextText,
       targetText: cleanTarget,
       touchedNoteIds: [...touchedNoteIds],
@@ -647,6 +1084,7 @@ export function initReader({
       sentId: payload.sentId,
       sentenceText: payload.sentenceText,
       anchorRect: payload.anchorRect,
+      chapterIndex: payload.chapterIndex,
     });
   });
 
@@ -662,6 +1100,7 @@ export function initReader({
       targetText: payload.targetText,
       autoAsk: true,
       mode: "translate",
+      chapterIndex: payload.chapterIndex,
     });
   });
 
@@ -676,6 +1115,7 @@ export function initReader({
       sentenceText: payload.sentenceText,
       targetText: payload.targetText,
       autoAsk: false,
+      chapterIndex: payload.chapterIndex,
     });
   });
 
@@ -687,7 +1127,7 @@ export function initReader({
     closeLookup();
     onSaveNoteCb({
       bookId: state.currentBook?.id ?? null,
-      chapterIndex: state.currentChapter?.chapter_index ?? null,
+      chapterIndex: payload.chapterIndex ?? state.currentChapter?.chapter_index ?? null,
       sentId: payload.sentId,
       quoteText: payload.targetText,
       category: "quote",
@@ -703,7 +1143,7 @@ export function initReader({
       window.getSelection()?.removeAllRanges();
       closeLookup();
       const bookId = state.currentBook?.id ?? null;
-      const chapterIndex = state.currentChapter?.chapter_index ?? null;
+      const chapterIndex = payload.chapterIndex ?? state.currentChapter?.chapter_index ?? null;
       if (bookId == null || chapterIndex == null) return;
       try {
         await api.createNote({
@@ -731,7 +1171,7 @@ export function initReader({
     window.getSelection()?.removeAllRanges();
     closeLookup();
     const bookId = state.currentBook?.id ?? null;
-    const chapterIndex = state.currentChapter?.chapter_index ?? null;
+    const chapterIndex = payload.chapterIndex ?? state.currentChapter?.chapter_index ?? null;
     if (bookId == null || chapterIndex == null) return;
     try {
       await api.unhighlightNotes({
@@ -769,12 +1209,27 @@ export function initReader({
     { passive: false }
   );
 
-  viewport.addEventListener("scroll", scheduleProgressSave);
+  viewport.addEventListener("scroll", () => {
+    scheduleProgressSave();
+    if (isFullBookMode() && !fullBookScrollRaf) {
+      fullBookScrollRaf = requestAnimationFrame(() => {
+        fullBookScrollRaf = null;
+        detectActiveFullBookChapter();
+      });
+    }
+  });
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closeLookup();
       hideSelectionTooltip();
+      if (document.documentElement.classList.contains("reader-fs-bars-open")) {
+        setReaderFullscreenBarsOpen(false);
+        return;
+      }
+      if (!readerView.hidden && pseudoReaderFullscreen && !document.fullscreenElement) {
+        toggleReaderFullscreen(false);
+      }
       return;
     }
     if (readerView.hidden) return;
@@ -788,6 +1243,10 @@ export function initReader({
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     if (e.key === "[") advanceChapter(-1);
     if (e.key === "]") advanceChapter(1);
+    if (e.key === "f" || e.key === "F") {
+      e.preventDefault();
+      toggleReaderFullscreen();
+    }
     if (e.key === "h" || e.key === "H") {
       e.preventDefault();
       btnHighlights?.click();
