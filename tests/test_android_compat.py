@@ -454,4 +454,8 @@ def test_ui_highlights_only_theme_and_notes_assets() -> None:
         assert "setThemeColor" in reader_js.text
         assert "highlights_only" in reader_js.text
 
+        manga_js = client.get("/static/js/manga.js")
+        assert manga_js.status_code == 200
+        assert "saveImageBase64" in manga_js.text
+
         client.put("/api/settings", json={"hide_annotations": "false"})

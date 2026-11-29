@@ -603,6 +603,19 @@ function parseDispositionFilename(headerVal, fallback) {
   return asciiMatch?.[1] || fallback;
 }
 
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const idx = result.indexOf("base64,");
+      resolve(idx >= 0 ? result.slice(idx + 7) : result);
+    };
+    reader.onerror = () => reject(reader.error || new Error("Failed to read image data"));
+    reader.readAsDataURL(blob);
+  });
+}
+
 async function captureMangaScreenshot(visualPages, { copyToClipboard = false } = {}) {
   if (!mangaDetail || !visualPages?.length) return;
   hideShotPopover();
@@ -647,6 +660,18 @@ async function captureMangaScreenshot(visualPages, { copyToClipboard = false } =
       } else {
         clipboardFallback = true;
       }
+    }
+
+    if (window.ShioriAndroid && typeof window.ShioriAndroid.saveImageBase64 === "function") {
+      const b64 = await blobToBase64(blob);
+      const savedPath = window.ShioriAndroid.saveImageBase64(filename, b64);
+      setOcrStatus(
+        clipboardFallback
+          ? `Clipboard unavailable here — saved to Gallery (${savedPath})`
+          : `Saved to Gallery (${savedPath})`,
+        2600
+      );
+      return;
     }
 
     const objUrl = URL.createObjectURL(blob);

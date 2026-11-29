@@ -2,16 +2,20 @@ package com.shiori.reader
 
 import android.annotation.SuppressLint
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Color
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.IBinder
+import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -114,6 +118,64 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun getStorageInfo(): String {
             return ShioriPaths.resolve(applicationContext).userRoot.absolutePath
+        }
+
+        @JavascriptInterface
+        fun saveImageBase64(filename: String, base64Data: String): String {
+            val cleanB64 = base64Data.substringAfter("base64,", base64Data)
+            val bytes = Base64.decode(cleanB64, Base64.DEFAULT)
+            var safeName = File(filename).name.ifBlank { "shiori_screenshot.png" }
+            if (!safeName.contains('.')) {
+                safeName += ".png"
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(
+                        MediaStore.Images.Media.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_PICTURES}/Shiori",
+                    )
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val resolver = applicationContext.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: error("Failed to create MediaStore entry for $safeName")
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        out.write(bytes)
+                    } ?: error("Failed to open output stream for $safeName")
+                    val done = ContentValues().apply {
+                        put(MediaStore.Images.Media.IS_PENDING, 0)
+                    }
+                    resolver.update(uri, done, null, null)
+                } catch (t: Throwable) {
+                    resolver.delete(uri, null, null)
+                    throw t
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val picsRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+                val outDir = File(picsRoot, "Shiori").apply { mkdirs() }
+                val target = File(outDir, safeName)
+                target.writeBytes(bytes)
+                MediaScannerConnection.scanFile(
+                    applicationContext,
+                    arrayOf(target.absolutePath),
+                    arrayOf("image/png"),
+                    null,
+                )
+            }
+
+            runOnUiThread {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Saved screenshot to Pictures/Shiori",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            return "Pictures/Shiori/$safeName"
         }
 
         @JavascriptInterface
