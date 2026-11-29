@@ -186,6 +186,33 @@ function markChapterTokensTrouble(lemma, reading, sticky = false) {
   });
 }
 
+async function revealEnglishLookup() {
+  if (!currentLookup) return;
+  btnRevealEn.disabled = true;
+  btnRevealEn.textContent = "Loading JMdict…";
+  try {
+    const data = await api.lookupEN({
+      lemma: currentLookup.lemma,
+      norm_form: currentLookup.normForm,
+      surface: currentLookup.surface,
+      reading: currentLookup.reading,
+      book_id: currentLookup.bookId,
+      chapter_index: currentLookup.chapterIndex,
+      sent_id: currentLookup.sentId,
+      sentence_text: currentLookup.sentenceText,
+    });
+    btnRevealEn.hidden = true;
+    renderENResult(data, currentLookup.anchorRect);
+    markChapterTokensTrouble(currentLookup.lemma, currentLookup.reading, false);
+    if (onLookupLoggedCb) onLookupLoggedCb();
+  } catch (err) {
+    btnRevealEn.disabled = false;
+    btnRevealEn.textContent = "英語を見る / Show English";
+    enResults.hidden = false;
+    enResults.textContent = `Lookup error: ${err.message}`;
+  }
+}
+
 async function fetchJJ(forceRegenerate = false) {
   if (!currentLookup) return;
   const nonce = ++lookupNonce;
@@ -270,12 +297,23 @@ export async function openWordLookup(tokenEl) {
   posEl.textContent = pos;
   posEl.hidden = !pos;
 
-  // Reset Step 2 (English remains hidden until explicitly requested)
+  // Reset Step 2 (English remains hidden until explicitly requested, unless AI is Off)
   btnRevealEn.hidden = false;
   btnRevealEn.disabled = false;
   btnRevealEn.textContent = "英語を見る / Show English";
   enResults.hidden = true;
   enResults.replaceChildren();
+  btnRegen.hidden = false;
+
+  if ((state.settings.llm_provider || "llamacpp").trim().toLowerCase() === "off") {
+    jjLoading.hidden = true;
+    jjBody.hidden = true;
+    jjError.textContent = "AI is Off (battery saver) — showing offline JMdict.";
+    jjError.hidden = false;
+    btnRegen.hidden = true;
+    await revealEnglishLookup();
+    return;
+  }
 
   await fetchJJ(false);
 }
@@ -314,6 +352,17 @@ export async function openSelectionLookup({
   btnRevealEn.textContent = "英語を見る / Show English";
   enResults.hidden = true;
   enResults.replaceChildren();
+  btnRegen.hidden = false;
+
+  if ((state.settings.llm_provider || "llamacpp").trim().toLowerCase() === "off") {
+    jjLoading.hidden = true;
+    jjBody.hidden = true;
+    jjError.textContent = "AI is Off (battery saver) — showing offline JMdict.";
+    jjError.hidden = false;
+    btnRegen.hidden = true;
+    await revealEnglishLookup();
+    return;
+  }
 
   await fetchJJ(false);
 }
@@ -326,32 +375,7 @@ export function initLookup({ onAskGrammar, onSaveNote, onLookupLogged }) {
   btnClose.addEventListener("click", closeLookup);
   btnRegen.addEventListener("click", () => fetchJJ(true));
 
-  btnRevealEn.addEventListener("click", async () => {
-    if (!currentLookup) return;
-    btnRevealEn.disabled = true;
-    btnRevealEn.textContent = "Loading JMdict…";
-    try {
-      const data = await api.lookupEN({
-        lemma: currentLookup.lemma,
-        norm_form: currentLookup.normForm,
-        surface: currentLookup.surface,
-        reading: currentLookup.reading,
-        book_id: currentLookup.bookId,
-        chapter_index: currentLookup.chapterIndex,
-        sent_id: currentLookup.sentId,
-        sentence_text: currentLookup.sentenceText,
-      });
-      btnRevealEn.hidden = true;
-      renderENResult(data, currentLookup.anchorRect);
-      markChapterTokensTrouble(currentLookup.lemma, currentLookup.reading, false);
-      if (onLookupLoggedCb) onLookupLoggedCb();
-    } catch (err) {
-      btnRevealEn.disabled = false;
-      btnRevealEn.textContent = "英語を見る / Show English";
-      enResults.hidden = false;
-      enResults.textContent = `Lookup error: ${err.message}`;
-    }
-  });
+  btnRevealEn.addEventListener("click", revealEnglishLookup);
 
   btnSaveNote.addEventListener("click", () => {
     if (!currentLookup || !onSaveNoteCb) return;

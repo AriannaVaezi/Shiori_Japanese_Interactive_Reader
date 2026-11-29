@@ -53,6 +53,10 @@ if (-not (Test-Path $LlamaCppRepo)) {
 }
 
 $BuildDir = Join-Path $WorkRoot "llama-android-arm64"
+$CacheFile = Join-Path $BuildDir "CMakeCache.txt"
+if (Test-Path $CacheFile) {
+    Remove-Item -Force $CacheFile
+}
 $ToolchainFile = Join-Path $NdkPath "build\cmake\android.toolchain.cmake"
 
 $cmakeArgs = @(
@@ -62,6 +66,7 @@ $cmakeArgs = @(
     "-DANDROID_ABI=arm64-v8a",
     "-DANDROID_PLATFORM=android-28",
     "-DCMAKE_BUILD_TYPE=Release",
+    "-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16+i8mm",
     "-DBUILD_SHARED_LIBS=OFF",
     "-DLLAMA_BUILD_SERVER=ON",
     "-DLLAMA_BUILD_TESTS=OFF",

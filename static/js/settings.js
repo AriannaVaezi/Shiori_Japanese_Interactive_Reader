@@ -12,6 +12,7 @@ const btnSave = document.getElementById("btn-save-settings");
 const llamacppFields = document.getElementById("settings-llamacpp-fields");
 const ollamaFields = document.getElementById("settings-ollama-fields");
 const geminiFields = document.getElementById("settings-gemini-fields");
+const offFields = document.getElementById("settings-off-fields");
 
 const inputLlamaUrl = document.getElementById("input-llamacpp-url");
 const btnRefreshLlama = document.getElementById("btn-refresh-llamacpp");
@@ -53,13 +54,15 @@ function getSelectedProvider() {
 }
 
 function setSelectedProvider(provider) {
-  const target = ["llamacpp", "ollama", "gemini"].includes(provider) ? provider : "llamacpp";
+  const target = ["llamacpp", "ollama", "gemini", "off"].includes(provider) ? provider : "llamacpp";
   form.querySelectorAll('input[name="llm_provider"]').forEach((r) => {
     r.checked = r.value === target;
   });
   llamacppFields.hidden = target !== "llamacpp";
   ollamaFields.hidden = target !== "ollama";
   geminiFields.hidden = target !== "gemini";
+  if (offFields) offFields.hidden = target !== "off";
+  if (btnTest) btnTest.hidden = target === "off";
 }
 
 function populateSelect(selectEl, models, suggested, selectedModel, autoLabel) {

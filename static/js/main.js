@@ -99,9 +99,28 @@ async function resolveMediaType(bookId) {
 
 const btnLlmStatus = document.getElementById("btn-llm-status");
 const llmStatusLabel = document.getElementById("llm-status-label");
+const btnToggleAiLib = document.getElementById("btn-toggle-ai-lib");
+const LAST_LLM_KEY = "shiori_last_llm_provider";
 let llmStatusTimer = null;
 
+function syncAiQuickToggle() {
+  const cur = (state.settings.llm_provider || "llamacpp").trim().toLowerCase();
+  if (cur && cur !== "off") {
+    try {
+      localStorage.setItem(LAST_LLM_KEY, cur);
+    } catch {
+      // ignore storage failure
+    }
+  }
+  if (!btnToggleAiLib) return;
+  const isOff = cur === "off";
+  btnToggleAiLib.textContent = isOff ? "Turn AI On" : "Turn AI Off";
+  btnToggleAiLib.classList.toggle("btn-primary", isOff);
+  btnToggleAiLib.classList.toggle("btn-secondary", !isOff);
+}
+
 async function refreshLLMStatus() {
+  syncAiQuickToggle();
   if (!btnLlmStatus || !llmStatusLabel) return;
   clearTimeout(llmStatusTimer);
   try {
@@ -110,7 +129,9 @@ async function refreshLLMStatus() {
     btnLlmStatus.dataset.status = st;
     btnLlmStatus.title = info.detail || "LLM Status (click to configure)";
     btnLlmStatus.hidden = false;
-    if (st === "loading") {
+    if (st === "off") {
+      llmStatusLabel.textContent = "AI: Off (Saver)";
+    } else if (st === "loading") {
       llmStatusLabel.textContent = info.model
         ? `AI: Loading (${info.model})…`
         : "AI: Loading…";
@@ -259,6 +280,25 @@ async function bootstrap() {
     .getElementById("btn-open-notes-reader")
     .addEventListener("click", () => openNotesModal());
   btnLlmStatus?.addEventListener("click", openSettingsModal);
+  btnToggleAiLib?.addEventListener("click", async () => {
+    btnToggleAiLib.disabled = true;
+    try {
+      const cur = (state.settings.llm_provider || "llamacpp").trim().toLowerCase();
+      let restore = "llamacpp";
+      try {
+        const stored = localStorage.getItem(LAST_LLM_KEY);
+        if (stored && stored !== "off") restore = stored;
+      } catch {
+        // ignore storage failure
+      }
+      const next = cur === "off" ? restore : "off";
+      const saved = await api.updateSettings({ llm_provider: next });
+      state.settings = { ...state.settings, ...saved };
+      refreshLLMStatus();
+    } finally {
+      btnToggleAiLib.disabled = false;
+    }
+  });
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {

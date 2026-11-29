@@ -27,6 +27,7 @@
           <span class="llm-status-dot" aria-hidden="true"></span>
           <span id="llm-status-label">AI</span>
         </button>
+        <button id="btn-toggle-ai-lib" class="btn btn-secondary" type="button" title="Quickly turn local AI On or Off to save battery">AI: On</button>
         <button id="btn-cycle-theme-lib" class="btn btn-secondary" type="button" title="Switch Theme">Theme: Paper</button>
         <button id="btn-open-notes-lib" class="btn btn-secondary" type="button">栞 Notes</button>
         <button id="btn-rescan" class="btn btn-secondary" type="button">Rescan Library</button>
@@ -342,7 +343,17 @@
               <input type="radio" name="llm_provider" value="gemini" />
               <span>Gemini API</span>
             </label>
+            <label class="seg-option">
+              <input type="radio" name="llm_provider" value="off" />
+              <span>Off (Battery Saver)</span>
+            </label>
           </div>
+        </div>
+
+        <div id="settings-off-fields" class="provider-panel" hidden>
+          <p class="field-hint">
+            Local and cloud AI models are turned off. Any running <code>llama-server</code> is stopped immediately to save battery, heat, and RAM. Offline English JMdict lookups, Japanese tokenization, notes, quizzes, and Manga OCR stay active.
+          </p>
         </div>
 
         <div id="settings-llamacpp-fields" class="provider-panel">

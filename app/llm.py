@@ -317,6 +317,11 @@ async def generate_text(
     """
     provider = (settings.get("llm_provider") or "llamacpp").strip().lower()
 
+    if provider == "off":
+        raise LLMConfigError(
+            "AI is turned off in Settings (battery saver). Turn AI back on in Settings to use J-J, Grammar, or Translate."
+        )
+
     if provider == "llamacpp":
         await asyncio.to_thread(llamacpp_manager.ensure_managed_server_running, settings)
         base_url = (settings.get("llamacpp_url") or "http://127.0.0.1:8080").strip()

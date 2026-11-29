@@ -592,6 +592,15 @@ def get_status(settings: dict[str, str]) -> dict[str, Any]:
             "managed": False,
         }
 
+    if provider == "off":
+        return {
+            "provider": "off",
+            "status": "off",
+            "model": "",
+            "detail": "AI is turned off (saving battery & RAM)",
+            "managed": False,
+        }
+
     if provider == "ollama":
         url = (settings.get("ollama_url") or "http://localhost:11434").strip()
         model = (settings.get("ollama_model") or "").strip() or "auto"

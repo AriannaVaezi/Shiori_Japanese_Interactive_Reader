@@ -458,4 +458,33 @@ def test_ui_highlights_only_theme_and_notes_assets() -> None:
         assert manga_js.status_code == 200
         assert "saveImageBase64" in manga_js.text
 
-        client.put("/api/settings", json={"hide_annotations": "false"})
+        assert 'id="btn-toggle-ai-lib"' in idx.text
+        assert 'value="off"' in idx.text
+        assert 'id="settings-off-fields"' in idx.text
+
+        main_js = client.get("/static/js/main.js")
+        assert main_js.status_code == 200
+        assert "btn-toggle-ai-lib" in main_js.text
+
+        lookup_js = client.get("/static/js/lookup.js")
+        assert lookup_js.status_code == 200
+        assert "battery saver" in lookup_js.text
+
+        off_put = client.put("/api/settings", json={"llm_provider": "off"})
+        assert off_put.status_code == 200
+        assert off_put.json()["llm_provider"] == "off"
+
+        off_status = client.get("/api/llm/status")
+        assert off_status.status_code == 200
+        assert off_status.json()["status"] == "off"
+
+        with pytest.raises(llm.LLMConfigError):
+            asyncio.run(
+                llm.generate_text(
+                    settings={"llm_provider": "off"},
+                    system_prompt="sys",
+                    messages=[{"role": "user", "content": "hi"}],
+                )
+            )
+
+        client.put("/api/settings", json={"llm_provider": "llamacpp", "hide_annotations": "false"})
