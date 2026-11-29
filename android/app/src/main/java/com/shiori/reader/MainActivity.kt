@@ -31,6 +31,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.collectLatest
@@ -40,6 +41,7 @@ import java.io.File
 class MainActivity : AppCompatActivity() {
     private lateinit var rootLayout: FrameLayout
     private lateinit var loadingContainer: LinearLayout
+    private lateinit var titleView: TextView
     private lateinit var statusLabel: TextView
     private lateinit var webView: WebView
 
@@ -113,14 +115,55 @@ class MainActivity : AppCompatActivity() {
         fun getStorageInfo(): String {
             return ShioriPaths.resolve(applicationContext).userRoot.absolutePath
         }
+
+        @JavascriptInterface
+        fun setThemeColor(bgHex: String, isDark: Boolean) {
+            getSharedPreferences("shiori_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putString("theme_bg", bgHex)
+                .putBoolean("theme_dark", isDark)
+                .apply()
+            applySystemThemeColors(bgHex, isDark)
+        }
+    }
+
+    private fun applySystemThemeColors(bgHex: String, isDark: Boolean) {
+        val parsedColor = try {
+            Color.parseColor(bgHex)
+        } catch (_: IllegalArgumentException) {
+            Color.parseColor("#f8f7f4")
+        }
+        runOnUiThread {
+            if (::rootLayout.isInitialized) {
+                rootLayout.setBackgroundColor(parsedColor)
+            }
+            if (::webView.isInitialized) {
+                webView.setBackgroundColor(parsedColor)
+            }
+            if (::titleView.isInitialized) {
+                titleView.setTextColor(Color.parseColor(if (isDark) "#e3e6eb" else "#1f2328"))
+            }
+            if (::statusLabel.isInitialized) {
+                statusLabel.setTextColor(Color.parseColor(if (isDark) "#98a0ad" else "#656d76"))
+            }
+            window.statusBarColor = parsedColor
+            window.navigationBarColor = parsedColor
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.isAppearanceLightStatusBars = !isDark
+            controller.isAppearanceLightNavigationBars = !isDark
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val themePrefs = getSharedPreferences("shiori_prefs", Context.MODE_PRIVATE)
+        val savedBg = themePrefs.getString("theme_bg", "#f8f7f4") ?: "#f8f7f4"
+        val savedDark = themePrefs.getBoolean("theme_dark", false)
+
         rootLayout = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#F7F3EA"))
+            setBackgroundColor(Color.parseColor(savedBg))
         }
 
         loadingContainer = LinearLayout(this).apply {
@@ -128,10 +171,10 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setPadding(64, 64, 64, 64)
         }
-        val titleView = TextView(this).apply {
+        titleView = TextView(this).apply {
             text = getString(R.string.loading_title)
             textSize = 28f
-            setTextColor(Color.parseColor("#2B2621"))
+            setTextColor(Color.parseColor(if (savedDark) "#e3e6eb" else "#1f2328"))
             gravity = Gravity.CENTER
         }
         val progressBar = ProgressBar(this).apply {
@@ -141,7 +184,7 @@ class MainActivity : AppCompatActivity() {
         statusLabel = TextView(this).apply {
             text = getString(R.string.loading_default)
             textSize = 15f
-            setTextColor(Color.parseColor("#5C534A"))
+            setTextColor(Color.parseColor(if (savedDark) "#98a0ad" else "#656d76"))
             gravity = Gravity.CENTER
         }
         loadingContainer.addView(titleView)
@@ -150,6 +193,7 @@ class MainActivity : AppCompatActivity() {
 
         webView = WebView(this).apply {
             visibility = View.GONE
+            setBackgroundColor(Color.parseColor(savedBg))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = true
@@ -193,6 +237,7 @@ class MainActivity : AppCompatActivity() {
             ),
         )
         setContentView(rootLayout)
+        applySystemThemeColors(savedBg, savedDark)
 
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())

@@ -23,6 +23,7 @@ const colorFilterBtns = [...document.querySelectorAll(".note-color-filter-btn")]
 
 const composerHint = document.getElementById("note-composer-hint");
 const composerFields = document.getElementById("note-composer-fields");
+const btnToggleComposer = document.getElementById("btn-toggle-note-composer");
 const form = document.getElementById("note-form");
 const inputQuote = document.getElementById("input-note-quote");
 const inputNote = document.getElementById("input-note-text");
@@ -122,6 +123,16 @@ function resetComposer(clearContext = true) {
   statusEl.hidden = true;
   if (clearContext) pendingComposerContext = null;
   syncComposerAvailability();
+}
+
+function setComposerOpen(open) {
+  const isOpen = Boolean(open);
+  if (form) form.hidden = !isOpen;
+  if (btnToggleComposer) {
+    btnToggleComposer.textContent = isOpen ? "− Hide Composer" : "+ New Note";
+    btnToggleComposer.classList.toggle("btn-primary", !isOpen);
+    btnToggleComposer.classList.toggle("btn-secondary", isOpen);
+  }
 }
 
 function syncComposerAvailability() {
@@ -325,6 +336,7 @@ async function fetchAndRenderNotes() {
       catBadge.textContent = CATEGORY_LABELS[note.category] || note.category;
 
       const loc = document.createElement("span");
+      loc.className = "note-card-loc";
       const chapLabel =
         note.media_type === "manga"
           ? note.chapter_title
@@ -333,8 +345,9 @@ async function fetchAndRenderNotes() {
           : note.chapter_title
             ? `${note.chapter_index + 1}. ${note.chapter_title}`
             : `Section ${note.chapter_index + 1}`;
-      loc.textContent =
-        currentScope === "all" ? `${note.book_title} · ${chapLabel}` : chapLabel;
+      const fullLoc = currentScope === "all" ? `${note.book_title} · ${chapLabel}` : chapLabel;
+      loc.textContent = fullLoc;
+      loc.title = fullLoc;
 
       meta.append(catBadge, loc);
 
@@ -403,6 +416,8 @@ async function fetchAndRenderNotes() {
         btnCancelEdit.hidden = false;
         btnSave.textContent = "Update Note";
         syncComposerAvailability();
+        setComposerOpen(true);
+        form.scrollIntoView({ behavior: "smooth", block: "nearest" });
         inputNote.focus();
       });
 
@@ -524,12 +539,14 @@ export async function openNotesModal({
     selectCategory.value = quoteText ? category : "note";
     setComposerColor(color === "" ? "" : normalizeHighlightColor(color) || "yellow");
   }
+  const shouldOpenComposer = Boolean(matchedExisting || quoteText || noteText);
   lastComposerInput = inputNote;
   syncComposerAvailability();
+  setComposerOpen(shouldOpenComposer);
 
   modal.hidden = false;
   await fetchAndRenderNotes();
-  if (!composerFields.hidden) {
+  if (shouldOpenComposer && !composerFields.hidden) {
     inputNote.focus();
   }
 }
@@ -670,7 +687,18 @@ export function initNotes({ onJumpToNote, onNotesChanged }) {
     });
   });
 
-  btnCancelEdit.addEventListener("click", () => resetComposer());
+  btnToggleComposer?.addEventListener("click", () => {
+    const nextOpen = Boolean(form?.hidden);
+    setComposerOpen(nextOpen);
+    if (nextOpen && !composerFields.hidden) {
+      inputNote.focus();
+    }
+  });
+
+  btnCancelEdit.addEventListener("click", () => {
+    resetComposer();
+    setComposerOpen(false);
+  });
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -713,6 +741,7 @@ export function initNotes({ onJumpToNote, onNotesChanged }) {
       }
 
       resetComposer();
+      setComposerOpen(false);
       await fetchAndRenderNotes();
       await refreshNotesBadge();
       if (onNotesChangedCb) onNotesChangedCb();

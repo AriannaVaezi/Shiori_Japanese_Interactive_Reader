@@ -222,10 +222,16 @@ class ManagedLlamaServer:
 
         binary = find_llama_server_binary()
         if binary is None:
-            msg = (
-                "`llama-server` not found. Install via "
-                "`winget install --id ggml.llamacpp --exact` or disable auto-start in Settings."
-            )
+            if sys.platform.startswith("win"):
+                msg = (
+                    "`llama-server` not found. Install via "
+                    "`winget install --id ggml.llamacpp --exact` or disable auto-start in Settings."
+                )
+            else:
+                msg = (
+                    "`llama-server` binary not found. On Android, bundle libllama_server.so or configure "
+                    "SHIORI_LLAMA_SERVER_BIN (or use Gemini API / PC LAN llama.cpp URL)."
+                )
             print(f"[llama.cpp] {msg}")
             self.last_error = msg
             return False, msg

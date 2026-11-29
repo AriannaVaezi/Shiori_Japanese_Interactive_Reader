@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from PIL import Image
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
@@ -15,6 +16,7 @@ from pydantic import BaseModel
 from app import llamacpp_manager, llm, tokenizer
 from app.main import app
 from app.pydantic_compat import model_to_dict
+from app.services import manga_ocr_service
 
 
 class _FakeJavaToken:
@@ -368,3 +370,88 @@ def test_tokenizer_clamps_out_of_bounds_and_non_bmp() -> None:
         assert "あ𠮟い。" in html_out
     finally:
         tokenizer.reset_tokenizer()
+
+
+def test_android_mlkit_manga_ocr_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+
+    img = Image.new("RGB", (200, 300), color="white")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    img_bytes = buf.getvalue()
+
+    class _FakeMlKitBridge:
+        def recognizePageJson(self, image_path: str) -> str:
+            assert Path(image_path).is_file()
+            return json.dumps(
+                {
+                    "img_width": 200,
+                    "img_height": 300,
+                    "blocks": [
+                        {"box": [20, 30, 80, 180], "vertical": True, "lines": ["猫が走る。"]},
+                    ],
+                },
+                ensure_ascii=False,
+            )
+
+        def recognizeCropText(self, image_path: str) -> str:
+            assert Path(image_path).is_file()
+            return "猫が走る。"
+
+    class _FakeTok:
+        def tokenize(self, text: str) -> list[Any]:
+            return [
+                {
+                    "surface": "猫が走る。",
+                    "dictionary_form": "猫が走る。",
+                    "normalized_form": "猫が走る。",
+                    "reading_form": "ネコガハシル",
+                    "pos0": "名詞",
+                    "pos1": "普通名詞",
+                    "begin": 0,
+                    "end": len(text),
+                }
+            ]
+
+    monkeypatch.setattr(manga_ocr_service, "_has_python_mokuro", lambda: False)
+    manga_ocr_service.set_custom_android_ocr_bridge(_FakeMlKitBridge())
+    tokenizer.set_custom_tokenizer(tokenizer._JavaSudachiTokenizer(_FakeTok()))
+    try:
+        assert manga_ocr_service.is_ocr_available() is True
+        page_res = manga_ocr_service.run_page_ocr(img_bytes, page_index=0)
+        assert page_res["ocr_available"] is True
+        assert page_res["engine"] == "android-mlkit"
+        assert len(page_res["blocks"]) == 1
+        assert page_res["blocks"][0]["text"] == "猫が走る。"
+
+        crop_res = manga_ocr_service.run_crop_ocr(img_bytes, page_index=0, x=0.1, y=0.1, w=0.4, h=0.4)
+        assert crop_res["ocr_available"] is True
+        assert crop_res["text"] == "猫が走る。"
+        assert len(crop_res["tokens"]) == 1
+    finally:
+        manga_ocr_service.reset_android_ocr_bridge()
+        tokenizer.reset_tokenizer()
+
+
+def test_ui_highlights_only_theme_and_notes_assets() -> None:
+    with TestClient(app) as client:
+        put_res = client.put("/api/settings", json={"hide_annotations": "highlights_only"})
+        assert put_res.status_code == 200
+        assert put_res.json()["hide_annotations"] == "highlights_only"
+
+        idx = client.get("/")
+        assert idx.status_code == 200
+        assert 'id="btn-cycle-theme-lib"' in idx.text
+        assert 'id="btn-toggle-note-composer"' in idx.text
+
+        css_res = client.get("/static/css/app.css")
+        assert css_res.status_code == 200
+        assert 'html[data-hide-annotations="highlights_only"]' in css_res.text
+        assert ".note-card-loc" in css_res.text
+
+        reader_js = client.get("/static/js/reader.js")
+        assert reader_js.status_code == 200
+        assert "setThemeColor" in reader_js.text
+        assert "highlights_only" in reader_js.text
+
+        client.put("/api/settings", json={"hide_annotations": "false"})

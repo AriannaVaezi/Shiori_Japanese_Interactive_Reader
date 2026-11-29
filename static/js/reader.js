@@ -38,6 +38,7 @@ const btnFurigana = document.getElementById("btn-cycle-furigana");
 const btnFontDown = document.getElementById("btn-font-down");
 const btnFontUp = document.getElementById("btn-font-up");
 const btnTheme = document.getElementById("btn-cycle-theme");
+const btnThemeLib = document.getElementById("btn-cycle-theme-lib");
 const btnHighlights = document.getElementById("btn-toggle-highlights");
 const btnMangaMarks = document.getElementById("btn-manga-hide-marks");
 const btnReaderFullscreen = document.getElementById("btn-reader-fullscreen");
@@ -84,6 +85,22 @@ const FURIGANA_LABELS = {
 };
 const THEME_MODES = ["paper", "sepia", "dark"];
 const THEME_LABELS = { paper: "Paper", sepia: "Sepia", dark: "Dark" };
+const THEME_BAR_COLORS = {
+  paper: { bg: "#f8f7f4", dark: false },
+  sepia: { bg: "#f3ead8", dark: false },
+  dark: { bg: "#15171c", dark: true },
+};
+const MARKS_MODES = ["false", "highlights_only", "true"];
+const MARKS_LABELS = {
+  false: "Marks: All",
+  highlights_only: "Marks: Highlights",
+  true: "Marks: Hidden",
+};
+
+export function normalizeMarksMode(rawVal) {
+  const s = String(rawVal || "false");
+  return MARKS_MODES.includes(s) ? s : "false";
+}
 
 function isFullBookMode() {
   return state.settings.novel_view_mode === "full";
@@ -206,13 +223,26 @@ export function applyVisualSettings() {
   const furi = FURIGANA_MODES.includes(s.furigana_mode) ? s.furigana_mode : "all";
   const writing = s.reading_mode === "vertical" ? "vertical" : "horizontal";
   const fontSize = Math.max(14, Math.min(32, parseInt(s.font_size || "20", 10) || 20));
-  const hideMarks = String(s.hide_annotations || "false") === "true";
+  const marksMode = normalizeMarksMode(s.hide_annotations);
   const fullBook = isFullBookMode();
 
   document.documentElement.dataset.theme = theme;
   document.documentElement.dataset.furigana = furi;
-  document.documentElement.dataset.hideAnnotations = hideMarks ? "true" : "false";
+  document.documentElement.dataset.hideAnnotations = marksMode;
   document.documentElement.style.setProperty("--reader-font-size", `${fontSize}px`);
+
+  const barColors = THEME_BAR_COLORS[theme] || THEME_BAR_COLORS.paper;
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute("content", barColors.bg);
+  }
+  if (window.ShioriAndroid && typeof window.ShioriAndroid.setThemeColor === "function") {
+    try {
+      window.ShioriAndroid.setThemeColor(barColors.bg, Boolean(barColors.dark));
+    } catch {
+      // ignore JS bridge error
+    }
+  }
 
   viewport.classList.toggle("mode-vertical", writing === "vertical");
   viewport.classList.toggle("mode-horizontal", writing !== "vertical");
@@ -224,14 +254,18 @@ export function applyVisualSettings() {
   }
   btnFurigana.textContent = FURIGANA_LABELS[furi];
   btnTheme.textContent = THEME_LABELS[theme];
-  const marksLabel = hideMarks ? "Marks: Hidden" : "Marks: Shown";
+  if (btnThemeLib) {
+    btnThemeLib.textContent = `Theme: ${THEME_LABELS[theme]}`;
+  }
+  const marksLabel = MARKS_LABELS[marksMode];
+  const marksActive = marksMode !== "false";
   if (btnHighlights) {
     btnHighlights.textContent = marksLabel;
-    btnHighlights.classList.toggle("btn-primary", hideMarks);
+    btnHighlights.classList.toggle("btn-primary", marksActive);
   }
   if (btnMangaMarks) {
     btnMangaMarks.textContent = marksLabel;
-    btnMangaMarks.classList.toggle("btn-primary", hideMarks);
+    btnMangaMarks.classList.toggle("btn-primary", marksActive);
   }
 }
 
@@ -1018,11 +1052,13 @@ export function initReader({
     persistVisualPref({ furigana_mode: next });
   });
 
-  btnTheme.addEventListener("click", () => {
+  const cycleTheme = () => {
     const cur = state.settings.theme || "paper";
     const next = THEME_MODES[(THEME_MODES.indexOf(cur) + 1) % THEME_MODES.length];
     persistVisualPref({ theme: next });
-  });
+  };
+  btnTheme.addEventListener("click", cycleTheme);
+  btnThemeLib?.addEventListener("click", cycleTheme);
 
   btnFontDown.addEventListener("click", () => {
     const cur = parseInt(state.settings.font_size || "20", 10) || 20;
@@ -1035,13 +1071,14 @@ export function initReader({
   });
 
   btnHighlights?.addEventListener("click", () => {
-    const nextHidden = String(state.settings.hide_annotations || "false") !== "true";
-    if (nextHidden) {
+    const cur = normalizeMarksMode(state.settings.hide_annotations);
+    const next = MARKS_MODES[(MARKS_MODES.indexOf(cur) + 1) % MARKS_MODES.length];
+    if (next === "true") {
       closeLookup();
       closeGrammarDrawer();
       hideSelectionTooltip();
     }
-    persistVisualPref({ hide_annotations: nextHidden ? "true" : "false" });
+    persistVisualPref({ hide_annotations: next });
   });
 
   // Delegated click: ? grammar button or word token

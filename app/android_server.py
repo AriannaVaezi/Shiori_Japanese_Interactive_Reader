@@ -52,6 +52,8 @@ def start_server(
         if llama_server_bin:
             os.environ["SHIORI_LLAMA_SERVER_BIN"] = llama_server_bin
         os.environ.setdefault("SHIORI_LLAMA_NGL", "0")
+        os.environ.setdefault("SHIORI_LLAMA_THREADS", "6")
+        os.environ.setdefault("SHIORI_LLAMA_CTX", "4096")
 
         from app import config
 

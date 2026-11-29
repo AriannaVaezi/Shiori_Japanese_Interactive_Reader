@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
 import os
 import tempfile
 import threading
@@ -16,14 +17,48 @@ from app.tokenizer import tokenize_plain_text
 
 _OCR_LOCK = threading.Lock()
 _MPOCR: Any = None
+_ANDROID_OCR_BRIDGE: Any = None
 
 
-def is_ocr_available() -> bool:
-    """Return True if the optional mokuro + manga-ocr packages are installed."""
+def set_custom_android_ocr_bridge(bridge: Any) -> None:
+    """Inject a custom Android OCR bridge (primarily for unit testing)."""
+    global _ANDROID_OCR_BRIDGE
+    with _OCR_LOCK:
+        _ANDROID_OCR_BRIDGE = bridge
+
+
+def reset_android_ocr_bridge() -> None:
+    """Reset the cached Android OCR bridge instance."""
+    global _ANDROID_OCR_BRIDGE
+    with _OCR_LOCK:
+        _ANDROID_OCR_BRIDGE = None
+
+
+def _get_android_ocr_bridge() -> Any | None:
+    """Return Android's ML Kit `MangaOcrBridge` instance when running inside Chaquopy."""
+    global _ANDROID_OCR_BRIDGE
+    if _ANDROID_OCR_BRIDGE is not None:
+        return _ANDROID_OCR_BRIDGE
+    try:
+        from java import jclass  # type: ignore[import-not-found]
+    except ImportError:
+        return None
+    with _OCR_LOCK:
+        if _ANDROID_OCR_BRIDGE is None:
+            _ANDROID_OCR_BRIDGE = jclass("com.shiori.reader.MangaOcrBridge").getInstance()
+    return _ANDROID_OCR_BRIDGE
+
+
+def _has_python_mokuro() -> bool:
     return (
         importlib.util.find_spec("mokuro") is not None
         and importlib.util.find_spec("manga_ocr") is not None
     )
+
+
+def is_ocr_available() -> bool:
+    """Return True if desktop mokuro/manga-ocr or Android ML Kit Japanese OCR is available."""
+    return _has_python_mokuro() or _get_android_ocr_bridge() is not None
 
 
 def _get_mpocr() -> Any:
@@ -142,7 +177,8 @@ def run_page_ocr(image_bytes: bytes, page_index: int) -> dict[str, Any]:
         rgb = im.convert("RGB")
         img_w, img_h = rgb.size
 
-    if not is_ocr_available():
+    android_bridge = None if _has_python_mokuro() else _get_android_ocr_bridge()
+    if not _has_python_mokuro() and android_bridge is None:
         return {
             "ocr_available": False,
             "error": "Install optional manga OCR extras: uv sync --extra manga-ocr",
@@ -152,11 +188,17 @@ def run_page_ocr(image_bytes: bytes, page_index: int) -> dict[str, Any]:
         }
 
     tmp_path: Path | None = None
+    engine_name = "mokuro"
     try:
-        mpocr = _get_mpocr()
         tmp_path = _save_temp_png(rgb)
-        with _OCR_LOCK:
-            raw_res = mpocr(tmp_path)
+        if android_bridge is not None:
+            raw_json = str(android_bridge.recognizePageJson(str(tmp_path)))
+            raw_res = json.loads(raw_json)
+            engine_name = "android-mlkit"
+        else:
+            mpocr = _get_mpocr()
+            with _OCR_LOCK:
+                raw_res = mpocr(tmp_path)
     except Exception as exc:
         return {
             "ocr_available": False,
@@ -188,7 +230,7 @@ def run_page_ocr(image_bytes: bytes, page_index: int) -> dict[str, Any]:
         "img_width": img_w,
         "img_height": img_h,
         "blocks": blocks,
-        "engine": "mokuro",
+        "engine": engine_name,
     }
 
 
@@ -217,7 +259,8 @@ def run_crop_ocr(
         round(h_clamped * 100.0, 3),
     ]
 
-    if not is_ocr_available():
+    android_bridge = None if _has_python_mokuro() else _get_android_ocr_bridge()
+    if not _has_python_mokuro() and android_bridge is None:
         return {
             "ocr_available": False,
             "error": "Install optional manga OCR extras: uv sync --extra manga-ocr",
@@ -237,26 +280,30 @@ def run_crop_ocr(
     text = ""
     tmp_path: Path | None = None
     try:
-        mpocr = _get_mpocr()
-        # Use detector + multi-line crop splitting first on medium/large selections (handles vertical bubbles)
-        if crop_img.width >= 48 and crop_img.height >= 48:
+        if android_bridge is not None:
             tmp_path = _save_temp_png(crop_img)
-            with _OCR_LOCK:
-                raw_res = mpocr(tmp_path)
-            raw_blocks = raw_res.get("blocks") or []
-            if raw_blocks:
-                parts = []
-                for blk in raw_blocks:
-                    blk_txt = "".join(str(ln).strip() for ln in (blk.get("lines") or []))
-                    if blk_txt:
-                        parts.append(blk_txt)
-                text = "".join(parts).strip()
+            text = str(android_bridge.recognizeCropText(str(tmp_path)) or "").strip()
+        else:
+            mpocr = _get_mpocr()
+            # Use detector + multi-line crop splitting first on medium/large selections (handles vertical bubbles)
+            if crop_img.width >= 48 and crop_img.height >= 48:
+                tmp_path = _save_temp_png(crop_img)
+                with _OCR_LOCK:
+                    raw_res = mpocr(tmp_path)
+                raw_blocks = raw_res.get("blocks") or []
+                if raw_blocks:
+                    parts = []
+                    for blk in raw_blocks:
+                        blk_txt = "".join(str(ln).strip() for ln in (blk.get("lines") or []))
+                        if blk_txt:
+                            parts.append(blk_txt)
+                    text = "".join(parts).strip()
 
-        if not text:
-            # Fallback for single-line / SFX crops: invoke MangaOcr directly
-            direct_img = crop_img
-            with _OCR_LOCK:
-                text = str(mpocr.mocr(direct_img) or "").strip()
+            if not text:
+                # Fallback for single-line / SFX crops: invoke MangaOcr directly
+                direct_img = crop_img
+                with _OCR_LOCK:
+                    text = str(mpocr.mocr(direct_img) or "").strip()
     except Exception as exc:
         return {
             "ocr_available": False,

@@ -808,6 +808,25 @@ html[data-hide-annotations="true"] .sent-ask-btn {
   display: none;
 }
 
+html[data-hide-annotations="highlights_only"] .tok.sticky-word {
+  text-decoration: none;
+}
+
+html[data-hide-annotations="highlights_only"] .sent.has-grammar,
+html[data-hide-annotations="highlights_only"] .sent.has-note:not([class*="hl-"]),
+html[data-hide-annotations="highlights_only"] .sent.has-grammar:not([class*="hl-"]) {
+  background: transparent;
+}
+
+html[data-hide-annotations="highlights_only"] .sent-ask-btn {
+  display: none;
+}
+
+html[data-hide-annotations="highlights_only"] .manga-ocr-box:not([class*="hl-"]),
+html[data-hide-annotations="highlights_only"] .manga-ocr-box.has-grammar:not([class*="hl-"]) {
+  display: none;
+}
+
 .sent-ask-btn {
   appearance: none;
   border: 1px solid var(--border);
@@ -1925,6 +1944,24 @@ html[data-hide-annotations="true"] .sent-ask-btn {
 }
 
 /* Saved Quotes & Notes Notebook */
+#notes-modal .modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+#notes-modal #notes-list {
+  max-height: none;
+  overflow: visible;
+}
+
+.notes-composer-toggle-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .notes-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -2133,26 +2170,41 @@ html[data-hide-annotations="true"] .sent-ask-btn {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .note-card-head {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 6px 8px;
 }
 
 .note-card-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
+  flex: 1 1 180px;
+  min-width: 0;
   font-size: 12px;
   color: var(--text-muted);
 }
 
+.note-card-loc {
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .note-card-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   flex-shrink: 0;
 }
@@ -2167,6 +2219,8 @@ html[data-hide-annotations="true"] .sent-ask-btn {
   font-size: 15px;
   line-height: 1.65;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .note-color-dot {
@@ -2204,6 +2258,8 @@ html[data-hide-annotations="true"] .sent-ask-btn {
   font-size: 13.5px;
   line-height: 1.55;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 /* Isolated Vocab Hero & 4-Pair Match-Up */
@@ -2996,6 +3052,33 @@ html.mobile-chrome-hidden .manga-workspace {
 
   .modal-card {
     max-height: 92dvh;
+  }
+
+  #notes-modal .modal-card {
+    height: 92dvh;
+  }
+
+  .notes-toolbar {
+    gap: 6px;
+  }
+
+  .note-composer {
+    padding: 9px;
+  }
+
+  .note-composer textarea {
+    font-size: 13px;
+    padding: 6px 8px;
+  }
+
+  .note-composer-bottom select {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .note-card-actions .btn {
+    padding: 4px 8px;
+    font-size: 12px;
   }
 
   .quiz-choice-btn,

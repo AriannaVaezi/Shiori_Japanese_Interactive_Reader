@@ -20,8 +20,8 @@ android {
         applicationId = "com.shiori.reader"
         minSdk = 28
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.1.4"
+        versionCode = 6
+        versionName = "0.2.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -111,6 +111,7 @@ chaquopy {
 
 dependencies {
     implementation("com.worksap.nlp:sudachi:0.8.2")
+    implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity-ktx:1.9.3")

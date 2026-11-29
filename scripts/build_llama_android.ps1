@@ -20,11 +20,30 @@ if (-not $NdkPath) {
     }
 }
 if (-not $NdkPath -or -not (Test-Path $NdkPath)) {
-    throw "Android NDK not found. Install NDK via Android SDK Manager (e.g. 'sdkmanager ndk;27.2.12479018') or pass -NdkPath."
+    throw "Android NDK not found. Install NDK via Android SDK Manager (e.g. 'android sdk install ndk cmake') or pass -NdkPath."
 }
 
+$sdkRoot = $env:ANDROID_HOME
+if (-not $sdkRoot) { $sdkRoot = $env:ANDROID_SDK_ROOT }
+if (-not $sdkRoot) { $sdkRoot = Join-Path $env:LOCALAPPDATA "Android\Sdk" }
+$sdkCmakeDir = Join-Path $sdkRoot "cmake"
+if (Test-Path $sdkCmakeDir) {
+    $latestCmake = Get-ChildItem -Directory $sdkCmakeDir | Sort-Object Name -Descending | Select-Object -First 1
+    if ($latestCmake -and (Test-Path (Join-Path $latestCmake.FullName "bin\cmake.exe"))) {
+        $env:Path = (Join-Path $latestCmake.FullName "bin") + ";" + $env:Path
+    }
+}
+if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+    throw "cmake.exe not found in PATH or '$sdkCmakeDir'. Run 'android sdk install cmake'."
+}
+
+$WorkRoot = if ($env:LOCALAPPDATA) {
+    Join-Path $env:LOCALAPPDATA "ShioriAndroidBuild\llama-cpp"
+} else {
+    Join-Path $AndroidRoot "build"
+}
 if (-not $LlamaCppRepo) {
-    $LlamaCppRepo = Join-Path $AndroidRoot "build\llama.cpp-src"
+    $LlamaCppRepo = Join-Path $WorkRoot "llama.cpp-src"
 }
 if (-not (Test-Path $LlamaCppRepo)) {
     Write-Host "[llama-android] Cloning llama.cpp into $LlamaCppRepo ..."
@@ -33,7 +52,7 @@ if (-not (Test-Path $LlamaCppRepo)) {
     if ($LASTEXITCODE -ne 0) { throw "Failed to clone llama.cpp" }
 }
 
-$BuildDir = Join-Path $AndroidRoot "build\llama-android-arm64"
+$BuildDir = Join-Path $WorkRoot "llama-android-arm64"
 $ToolchainFile = Join-Path $NdkPath "build\cmake\android.toolchain.cmake"
 
 $cmakeArgs = @(

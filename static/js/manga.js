@@ -246,26 +246,39 @@ function findSpreadIndexForPage(spreadList, pageIdx) {
   return 0;
 }
 
+const MANGA_MARKS_MODES = ["false", "highlights_only", "true"];
+const MANGA_MARKS_LABELS = {
+  false: "Marks: All",
+  highlights_only: "Marks: Highlights",
+  true: "Marks: Hidden",
+};
+
+function normalizeMangaMarksMode(rawVal) {
+  const s = String(rawVal || "false");
+  return MANGA_MARKS_MODES.includes(s) ? s : "false";
+}
+
 function applyToolbarLabels() {
   const layout = getLayoutMode();
   const offset = getSpreadOffset();
   const ocrMode = getOcrOverlayMode();
-  const hideMarks = String(state.settings.hide_annotations || "false") === "true";
+  const marksMode = normalizeMangaMarksMode(state.settings.hide_annotations);
 
   btnLayout.textContent = MANGA_LAYOUT_LABELS[layout];
   btnOffset.textContent = offset === 1 ? "Cover: Solo" : "Cover: Paired";
   btnOffset.hidden = layout !== "spread";
   btnOcrMode.textContent = OCR_MODE_LABELS[ocrMode];
   mangaStage.dataset.ocrOverlay = ocrMode;
-  document.documentElement.dataset.hideAnnotations = hideMarks ? "true" : "false";
-  const marksLabel = hideMarks ? "Marks: Hidden" : "Marks: Shown";
+  document.documentElement.dataset.hideAnnotations = marksMode;
+  const marksLabel = MANGA_MARKS_LABELS[marksMode];
+  const marksActive = marksMode !== "false";
   if (btnHideMarks) {
     btnHideMarks.textContent = marksLabel;
-    btnHideMarks.classList.toggle("btn-primary", hideMarks);
+    btnHideMarks.classList.toggle("btn-primary", marksActive);
   }
   if (btnReaderHighlights) {
     btnReaderHighlights.textContent = marksLabel;
-    btnReaderHighlights.classList.toggle("btn-primary", hideMarks);
+    btnReaderHighlights.classList.toggle("btn-primary", marksActive);
   }
   btnCrop.classList.toggle("btn-primary", cropMode);
   btnCrop.textContent = cropMode ? "✂ Cancel Select" : "✂ Select Area";
@@ -1711,14 +1724,15 @@ export function initManga({
   });
 
   btnHideMarks?.addEventListener("click", () => {
-    const nextHidden = String(state.settings.hide_annotations || "false") !== "true";
-    if (nextHidden) {
+    const cur = normalizeMangaMarksMode(state.settings.hide_annotations);
+    const next = MANGA_MARKS_MODES[(MANGA_MARKS_MODES.indexOf(cur) + 1) % MANGA_MARKS_MODES.length];
+    if (next === "true") {
       closeMangaTextBar();
       closeGrammarDrawer();
       closeLookup();
       hideSelectionTooltip();
     }
-    persistMangaPref({ hide_annotations: nextHidden ? "true" : "false" });
+    persistMangaPref({ hide_annotations: next });
   });
 
   btnScanOcr.addEventListener("click", async () => {
